@@ -377,7 +377,7 @@ def flush_active_usage(run_id: str | None = None) -> int:
 
 
 def _provider_name(base_url: str) -> str:
-    if "anthropic.com" in base_url:
+    if base_url == _ANTHROPIC_BASE:
         return "anthropic"
     if "fireworks" in base_url:
         return "fireworks"
