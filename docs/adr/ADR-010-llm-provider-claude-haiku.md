@@ -69,3 +69,10 @@ Production switch: set `JOBWRIGHT_ANTHROPIC_API_KEY` and `LLM_MODEL=claude-haiku
 Set `LLM_MODEL` (and `JOBWRIGHT_LLM_MODEL` where the brief scripts set it) back to a Fireworks model (for
 example `accounts/fireworks/models/glm-5p3-flash`) or a `gemini-` model, or unset
 `JOBWRIGHT_ANTHROPIC_API_KEY`. No code change or data migration is needed.
+
+## Eval before switching (2026-11-29)
+
+`jobwright --user muskaan eval --limit 60` on a copy of muskaan's data, claude-haiku-5-5 at effort low:
+0 errors, about 396K tokens for 60 jobs (about $0.05). Best F0.5 (explicit labels) 0.815 with the
+model's default thinking and 0.80 with thinking off, at the same token use, so the default stays and
+there is no thinking setting. At threshold 7: precision 0.825, recall 0.717.
