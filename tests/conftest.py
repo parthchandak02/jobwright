@@ -36,6 +36,7 @@ _SECRET_ENV = (
     "JOBWRIGHT_BACKUP_DIR",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
+    "JOBWRIGHT_ANTHROPIC_API_KEY",
     "JOBWRIGHT_APPLY_KILL",
     "JOBWRIGHT_APPLY_MODEL",
     "AGENT_PROVIDER",
@@ -106,6 +107,7 @@ def _hermetic(tmp_path_factory, monkeypatch):
         raise AssertionError("tests must not call the Anthropic API; pass a fake client")
 
     monkeypatch.setattr("jobwright.apply.agent.make_client", _no_anthropic)
+    monkeypatch.setattr("jobwright.llm._make_anthropic_client", _no_anthropic)
 
     users_root = sandbox / "users"
     monkeypatch.setenv("JOBWRIGHT_USERS_ROOT", str(users_root))

@@ -675,6 +675,10 @@ TIER_COMMANDS: dict[int, list[str]] = {
 }
 
 
+# Any of these configures an LLM provider (the Anthropic key only with LLM_MODEL=claude-*).
+_LLM_KEY_ENVS = ("FIREWORKS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL", "JOBWRIGHT_ANTHROPIC_API_KEY")
+
+
 def get_tier() -> int:
     """Detect the current tier based on available dependencies.
 
@@ -684,7 +688,7 @@ def get_tier() -> int:
     """
     load_env()
 
-    has_llm = any(os.environ.get(k) for k in ("FIREWORKS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL"))
+    has_llm = any(os.environ.get(k) for k in _LLM_KEY_ENVS)
     if not has_llm:
         return 1
 
@@ -715,7 +719,7 @@ def check_tier(required: int, feature: str) -> None:
     _console = Console(stderr=True)
 
     missing: list[str] = []
-    if required >= 2 and not any(os.environ.get(k) for k in ("FIREWORKS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL")):
+    if required >= 2 and not any(os.environ.get(k) for k in _LLM_KEY_ENVS):
         missing.append("LLM API key — run [bold]jobwright init[/bold] or set FIREWORKS_API_KEY")
     if required >= 3:
         provider = get_agent_provider()

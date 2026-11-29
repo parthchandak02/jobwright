@@ -114,6 +114,7 @@ PM2 process names: `jobwright-api`, `jobwright-ui`, `jobwright-tunnel`.
 | Variable | Role |
 |----------|------|
 | `FIREWORKS_API_KEY` / `GEMINI_API_KEY` | Stages 3-5 (+ docx/connect LLM); Gemini is also Fireworks empty-response failover |
+| `JOBWRIGHT_ANTHROPIC_API_KEY` | Claude for stages 3-5 when `LLM_MODEL=claude-*` (e.g. `claude-haiku-5-5`, [ADR-010](../adr/ADR-010-llm-provider-claude-haiku.md)); never `ANTHROPIC_API_KEY`, which switches on the apply agent. Gemini stays the failover for empty replies and refusals |
 | `GEMINI_FALLBACK_MODEL` | Fallback model (default `gemini-3.7-flash`) |
 | `GEMINI_THINKING_LEVEL` | Gemini 3.x thinking (`low` default; `minimal\|low\|medium\|high`) |
 | `EXA_API_KEY` | Optional web research for per-job connections |
@@ -126,7 +127,7 @@ PM2 process names: `jobwright-api`, `jobwright-ui`, `jobwright-tunnel`.
 | `JOBWRIGHT_DASHBOARD_USER` | Fallback active profile when a login may open several |
 | `JOBWRIGHT_AUTH_MODE` / `JOBWRIGHT_CF_TEAM_DOMAIN` / `JOBWRIGHT_CF_AUD` | Dashboard auth (`cloudflare` in prod, `dev` local) |
 | `JOBWRIGHT_ADMIN_EMAILS` / `JOBWRIGHT_DEV_EMAIL` | Extra admins; dev-mode identity |
-| `LLM_MODEL` / `JOBWRIGHT_LLM_MODEL` | Default `accounts/fireworks/models/glm-5p3-flash`; brief scripts prefer `JOBWRIGHT_LLM_MODEL` |
+| `LLM_MODEL` / `JOBWRIGHT_LLM_MODEL` | Default `accounts/fireworks/models/glm-5p3-flash`; `claude-haiku-5-5` with `JOBWRIGHT_ANTHROPIC_API_KEY`; brief scripts prefer `JOBWRIGHT_LLM_MODEL` |
 | `JOBWRIGHT_SCORER` / `JOBWRIGHT_SCORE_WORKERS` / `JOBWRIGHT_REASONING_T1` / `LLM_ESCALATION_MODEL` | Scoring v2 (`v1` rollback; 16 workers; `low`; off) |
 | `JOBWRIGHT_RANK_LIKE_APPLIED` | Daily-list reranking by TF-IDF similarity to past applications in `scoring/applied_similarity.py` (default `1`; `0` keeps score order) |
 | `JOBWRIGHT_BACKUP_DIR` / `JOBWRIGHT_OPS_TARGET` / `JOBWRIGHT_OPS_HEARTBEAT` | Ops |

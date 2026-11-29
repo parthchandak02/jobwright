@@ -134,7 +134,16 @@ def doctor() -> None:
     has_gemini = bool(os.environ.get("GEMINI_API_KEY"))
     has_openai = bool(os.environ.get("OPENAI_API_KEY"))
     has_local = bool(os.environ.get("LLM_URL"))
-    if has_fireworks:
+    llm_model_env = os.environ.get("LLM_MODEL", "")
+    if llm_model_env.startswith("claude-") and os.environ.get("JOBWRIGHT_ANTHROPIC_API_KEY"):
+        results.append(("LLM API key", ok_mark, f"Anthropic ({llm_model_env})"))
+        if not has_gemini:
+            results.append((
+                "Gemini failover",
+                warn_mark,
+                "GEMINI_API_KEY unset: Claude empty replies or refusals will not fail over",
+            ))
+    elif has_fireworks:
         from jobwright.llm import _resolve_fireworks_model
 
         model = _resolve_fireworks_model(os.environ.get("LLM_MODEL", ""))
