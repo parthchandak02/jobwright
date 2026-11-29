@@ -298,3 +298,15 @@ def test_real_sdk_client_has_its_own_retries_off():
         assert isinstance(sdk, anthropic.Anthropic) and sdk.max_retries == 0
     finally:
         sdk.close()
+
+
+@pytest.mark.parametrize("env, effort, expect", [
+    ("disabled", "low", {"type": "disabled"}),
+    ("disabled", "xhigh", None),  # Haiku 5.5 rejects disabled above high
+    ("", "low", None),
+])
+def test_thinking_toggle(monkeypatch, env, effort, expect):
+    monkeypatch.setenv("JOBWRIGHT_CLAUDE_THINKING", env)
+    client, fake = _claude([_msg('{"fit": 7}')])
+    client.chat_structured(MESSAGES, SCHEMA, max_tokens=2500, reasoning_effort=effort)
+    assert fake.calls[0].get("thinking") == expect

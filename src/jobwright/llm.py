@@ -633,6 +633,12 @@ class LLMClient:
             output_config["format"] = {"type": "json_schema", "schema": _claude_schema(schema)}
         if output_config:
             kwargs["output_config"] = output_config
+        # JOBWRIGHT_CLAUDE_THINKING=disabled turns thinking off (Haiku 5.5 accepts it at effort high or
+        # below): cheaper, and thinking tokens no longer count against max_tokens. Default: the model's own.
+        if os.environ.get("JOBWRIGHT_CLAUDE_THINKING", "").strip().lower() == "disabled" and (
+            output_config.get("effort") in (None, "low", "medium", "high")
+        ):
+            kwargs["thinking"] = {"type": "disabled"}
 
         try:
             resp = self.anthropic_client.messages.create(**kwargs)
