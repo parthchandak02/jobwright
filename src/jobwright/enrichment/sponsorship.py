@@ -136,7 +136,8 @@ def _llm_enabled() -> bool:
         return False
     return any(
         os.environ.get(k)
-        for k in ("FIREWORKS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL")
+        for k in ("FIREWORKS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL",
+                  "JOBWRIGHT_ANTHROPIC_API_KEY")
     )
 
 

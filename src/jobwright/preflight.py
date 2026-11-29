@@ -59,7 +59,8 @@ def check_playwright(fix: bool = False) -> Check:
 
 
 def check_llm_key() -> Check:
-    for key in ("FIREWORKS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL"):
+    for key in ("FIREWORKS_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY", "LLM_URL",
+                "JOBWRIGHT_ANTHROPIC_API_KEY"):
         if os.environ.get(key):
             return Check("llm_key", True, True, f"{key} set")
     return Check("llm_key", False, True, "no LLM provider key in the environment")

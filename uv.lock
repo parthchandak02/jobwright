@@ -927,6 +927,7 @@ name = "jobwright"
 version = "0.6.0"
 source = { editable = "." }
 dependencies = [
+    { name = "anthropic" },
     { name = "beautifulsoup4" },
     { name = "click" },
     { name = "cursor-sdk" },
@@ -965,6 +966,7 @@ web = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anthropic", specifier = ">=2.6" },
     { name = "anthropic", marker = "extra == 'apply'", specifier = ">=0.70" },
     { name = "beautifulsoup4", specifier = ">=4.12" },
     { name = "click", specifier = ">=8.0,<8.2" },

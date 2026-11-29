@@ -26,3 +26,4 @@ Start with the top-level [README](../README.md) for setup and usage. **Agents** 
 - [ADR-007: Operator alerts, backups, and running from the internal disk](adr/ADR-007-ops-alerts-backups-internal-disk.md)
 - [ADR-008: Safe automatic applications](adr/ADR-008-safe-automatic-apply.md)
 - [ADR-009: The person's own Claude applies (jobwright connector)](adr/ADR-009-users-own-claude-applies.md)
+- [ADR-010: LLM provider: Claude Haiku 5.5 on the Max API credit](adr/ADR-010-llm-provider-claude-haiku.md)

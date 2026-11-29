@@ -2,12 +2,16 @@
 Unified LLM client for jobwright.
 
 Auto-detects provider from environment (first match wins):
+  claude-* model + JOBWRIGHT_ANTHROPIC_API_KEY -> Anthropic (native SDK)
   FIREWORKS_API_KEY -> Fireworks AI (default: glm-5p3-flash)
   GEMINI_API_KEY    -> Google Gemini (default: gemini-3.7-flash)
   OPENAI_API_KEY    -> OpenAI (default: gpt-4o-mini)
   LLM_URL           -> Local llama.cpp / Ollama compatible endpoint
 
-LLM_MODEL env var overrides the model name for the active provider.
+LLM_MODEL env var overrides the model name for the active provider. Claude is
+only used when the model is named (LLM_MODEL=claude-haiku-5-5 or a per-call
+model) and the key is set; the key is read from JOBWRIGHT_ANTHROPIC_API_KEY
+only, never ANTHROPIC_API_KEY (that one switches on the apply agent).
 """
 
 import contextvars
@@ -26,6 +30,8 @@ import httpx
 log = logging.getLogger(__name__)
 
 _FIREWORKS_BASE = "https://api.fireworks.ai/inference/v1"
+_ANTHROPIC_BASE = "https://api.anthropic.com"
+_ANTHROPIC_KEY_ENV = "JOBWRIGHT_ANTHROPIC_API_KEY"  # never ANTHROPIC_API_KEY (apply agent)
 _FIREWORKS_DEFAULT_MODEL = "accounts/fireworks/models/glm-5p3-flash"
 _FIREWORKS_SHORT_MODELS = {
     "deepseek-v4-flash-0731": _FIREWORKS_DEFAULT_MODEL,
@@ -88,6 +94,10 @@ def _detect_provider(model_override: str | None = None) -> tuple[str, str, str]:
         log.warning("LLM model %s is not allowed (banned model family); using the default", model_override)
         model_override = ""
 
+    anthropic_key = os.environ.get(_ANTHROPIC_KEY_ENV, "")
+    if model_override.startswith("claude-") and anthropic_key:
+        return (_ANTHROPIC_BASE, model_override, anthropic_key)
+
     if model_override.startswith("gemini-") and gemini_key and not local_url:
         return (
             "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -142,7 +152,8 @@ def _detect_provider(model_override: str | None = None) -> tuple[str, str, str]:
 
     raise RuntimeError(
         "No LLM provider configured. "
-        "Set FIREWORKS_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, or LLM_URL in your environment."
+        "Set FIREWORKS_API_KEY, GEMINI_API_KEY, OPENAI_API_KEY, LLM_URL, "
+        "or JOBWRIGHT_ANTHROPIC_API_KEY with LLM_MODEL=claude-* in your environment."
     )
 
 
@@ -157,13 +168,15 @@ def _detect_provider(model_override: str | None = None) -> tuple[str, str, str]:
 # profiles never flush each other's usage. ``flush_usage`` writes only the
 # current user's rows to that user's llm_usage table; pipeline stages and API
 # handlers that call the LLM in-process flush via ``flush_active_usage``. Costs
-# are only computed when a per-model price is configured
-# (JOBWRIGHT_LLM_PRICES='{"model": [in_per_1M, out_per_1M]}').
+# are computed when a per-model price is known: JOBWRIGHT_LLM_PRICES
+# ('{"model": [in_per_1M, out_per_1M, cached_in_per_1M, cache_write_per_1M]}',
+# the last two optional) on top of DEFAULT_LLM_PRICES.
 # ---------------------------------------------------------------------------
 
 _purpose: contextvars.ContextVar[str] = contextvars.ContextVar("llm_purpose", default="other")
 _usage_lock = threading.Lock()
-_usage: dict[tuple[str, str, str, str], list[int]] = defaultdict(lambda: [0, 0, 0, 0])
+# [prompt, completion, cached (cache reads), calls, cache writes]; prompt includes both cache kinds.
+_usage: dict[tuple[str, str, str, str], list[int]] = defaultdict(lambda: [0, 0, 0, 0, 0])
 _CURRENT = object()  # sentinel: "the active user"
 
 
@@ -192,10 +205,18 @@ def current_purpose() -> str:
 def record_usage(provider: str, model: str, usage: dict | None) -> None:
     if not usage:
         return
-    prompt = int(usage.get("prompt_tokens") or usage.get("promptTokenCount") or 0)
-    completion = int(usage.get("completion_tokens") or usage.get("candidatesTokenCount") or 0)
-    details = usage.get("prompt_tokens_details") or {}
-    cached = int(details.get("cached_tokens") or usage.get("cachedContentTokenCount") or 0)
+    if "input_tokens" in usage:
+        # Anthropic Messages usage: input_tokens excludes both cache kinds.
+        cached = int(usage.get("cache_read_input_tokens") or 0)
+        cache_write = int(usage.get("cache_creation_input_tokens") or 0)
+        prompt = int(usage.get("input_tokens") or 0) + cached + cache_write
+        completion = int(usage.get("output_tokens") or 0)
+    else:
+        prompt = int(usage.get("prompt_tokens") or usage.get("promptTokenCount") or 0)
+        completion = int(usage.get("completion_tokens") or usage.get("candidatesTokenCount") or 0)
+        details = usage.get("prompt_tokens_details") or {}
+        cached = int(details.get("cached_tokens") or usage.get("cachedContentTokenCount") or 0)
+        cache_write = 0
     user = _ledger_user()
     with _usage_lock:
         row = _usage[(user, _purpose.get(), provider, model)]
@@ -203,6 +224,7 @@ def record_usage(provider: str, model: str, usage: dict | None) -> None:
         row[1] += completion
         row[2] += cached
         row[3] += 1
+        row[4] += cache_write
 
 
 def usage_snapshot(reset: bool = False, user_id=_CURRENT) -> list[dict]:
@@ -221,6 +243,8 @@ def usage_snapshot(reset: bool = False, user_id=_CURRENT) -> list[dict]:
             v = _usage[k]
             row = {"purpose": k[1], "provider": k[2], "model": k[3], "prompt_tokens": v[0],
                    "completion_tokens": v[1], "cached_tokens": v[2], "calls": v[3]}
+            if v[4]:
+                row["cache_write_tokens"] = v[4]
             if everyone:
                 row["user_id"] = k[0] or None
             rows.append(row)
@@ -229,25 +253,42 @@ def usage_snapshot(reset: bool = False, user_id=_CURRENT) -> list[dict]:
     return rows
 
 
-def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int, cached_tokens: int = 0) -> float | None:
-    """USD from JOBWRIGHT_LLM_PRICES {"model": [input, output] or [input, output, cached_input]} per 1M tokens."""
+# USD per 1M tokens: [input, output, cached input (cache read), cache write].
+# JOBWRIGHT_LLM_PRICES entries win over these.
+DEFAULT_LLM_PRICES: dict[str, list[float]] = {
+    "claude-haiku-5-5": [0.10, 0.50, 0.01, 0.125],  # prompts up to 100K tokens
+}
+
+
+def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int, cached_tokens: int = 0,
+                  cache_write_tokens: int = 0) -> float | None:
+    """USD from JOBWRIGHT_LLM_PRICES (over DEFAULT_LLM_PRICES) per 1M tokens.
+
+    A price is [input, output], [input, output, cached_input] or
+    [input, output, cached_input, cache_write]. ``prompt_tokens`` includes the
+    cached and cache-write tokens; without a cache-write price those are billed
+    at the input price.
+    """
     import json
 
+    prices: dict = dict(DEFAULT_LLM_PRICES)
     raw = os.environ.get("JOBWRIGHT_LLM_PRICES", "").strip()
-    if not raw:
-        return None
-    try:
-        prices = json.loads(raw)
-    except ValueError:
-        return None
+    if raw:
+        try:
+            prices.update(json.loads(raw))
+        except ValueError:
+            pass
     price = prices.get(model) or prices.get(model.rsplit("/", 1)[-1])
     if not price:
         return None
     cached = min(max(int(cached_tokens or 0), 0), prompt_tokens) if len(price) > 2 else 0
     cached_price = float(price[2]) if len(price) > 2 else 0.0
+    written = min(max(int(cache_write_tokens or 0), 0), prompt_tokens - cached) if len(price) > 3 else 0
+    write_price = float(price[3]) if len(price) > 3 else 0.0
     return round(
-        (prompt_tokens - cached) / 1e6 * float(price[0])
+        (prompt_tokens - cached - written) / 1e6 * float(price[0])
         + cached / 1e6 * cached_price
+        + written / 1e6 * write_price
         + completion_tokens / 1e6 * float(price[1]),
         6,
     )
@@ -276,7 +317,8 @@ def flush_usage(conn, run_id: str | None = None, user_id=_CURRENT) -> int:
                 "completion_tokens, cached_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (now, run_id, r["purpose"], r["provider"], r["model"], r["prompt_tokens"],
                  r["completion_tokens"], r["cached_tokens"],
-                 estimate_cost(r["model"], r["prompt_tokens"], r["completion_tokens"], r["cached_tokens"])),
+                 estimate_cost(r["model"], r["prompt_tokens"], r["completion_tokens"], r["cached_tokens"],
+                               r.get("cache_write_tokens", 0))),
             )
         conn.execute("RELEASE llm_usage_flush")
         conn.commit()
@@ -311,6 +353,7 @@ def _restore(rows: list[dict], user_id) -> None:
             row[1] += r["completion_tokens"]
             row[2] += r["cached_tokens"]
             row[3] += r["calls"]
+            row[4] += r.get("cache_write_tokens", 0)
 
 
 def flush_active_usage(run_id: str | None = None) -> int:
@@ -334,6 +377,8 @@ def flush_active_usage(run_id: str | None = None) -> int:
 
 
 def _provider_name(base_url: str) -> str:
+    if "anthropic.com" in base_url:
+        return "anthropic"
     if "fireworks" in base_url:
         return "fireworks"
     if "generativelanguage" in base_url:
@@ -430,6 +475,88 @@ def _is_gemini3_model(model: str) -> bool:
     return model.startswith("gemini-3")
 
 
+# -- Anthropic helpers ------------------------------------------------------
+
+_CLAUDE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
+# Effort used when a structured (scoring) call names none. Haiku 5.5 defaults to
+# medium server-side; scoring evals ran at low on the previous models.
+_CLAUDE_DEFAULT_STRUCTURED_EFFORT = {"claude-haiku-5-5": "low"}
+_CLAUDE_JSON_INSTRUCTION = (
+    "Reply with exactly one JSON object and nothing else: no prose, no code fences."
+)
+
+
+def _make_anthropic_client(api_key: str):
+    """Official SDK client. Its own retries are off: LLMClient retries 429/5xx itself."""
+    import anthropic
+
+    return anthropic.Anthropic(api_key=api_key, max_retries=0, timeout=_TIMEOUT)
+
+
+def _claude_schema(schema: dict) -> dict:
+    """An OpenAI-style ``{"name", "strict", "schema"}`` (or bare) JSON schema for output_config.
+
+    Type lists (``["boolean", "null"]``) become ``anyOf``; the SDK's
+    transform_schema then moves keywords the API rejects (minimum, maximum,
+    lengths) into descriptions and sets additionalProperties false.
+    """
+    import anthropic
+
+    body = schema.get("schema") if isinstance(schema.get("schema"), dict) else schema
+
+    def norm(node):
+        if isinstance(node, list):
+            return [norm(n) for n in node]
+        if not isinstance(node, dict):
+            return node
+        out = {k: norm(v) for k, v in node.items()}
+        types = out.get("type")
+        if isinstance(types, list):
+            out.pop("type")
+            rest = {k: out.pop(k) for k in list(out) if k not in ("description", "title")}
+            out["anyOf"] = [{"type": t, **(rest if t != "null" else {})} for t in types]
+        return out
+
+    return anthropic.transform_schema(norm(body))
+
+
+def _json_text(text: str) -> str:
+    """The JSON object inside a reply that may carry code fences or a sentence around it."""
+    stripped = (text or "").strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        return stripped
+    start, end = stripped.find("{"), stripped.rfind("}")
+    if start != -1 and end > start:
+        return stripped[start:end + 1]
+    return stripped
+
+
+def _as_httpx_error(exc: Exception) -> Exception:
+    """Map an SDK exception onto the httpx errors the retry loops and callers already handle.
+
+    Status (Retry-After headers kept) -> httpx.HTTPStatusError; timeout ->
+    httpx.TimeoutException; connection -> httpx.TransportError. Anthropic's 529
+    (overloaded) is treated as 503.
+    """
+    import anthropic
+
+    request = httpx.Request("POST", f"{_ANTHROPIC_BASE}/v1/messages")
+    if isinstance(exc, anthropic.APIStatusError):
+        status = 503 if exc.status_code == 529 else exc.status_code
+        headers = {}
+        for name in ("retry-after", "x-should-retry", "request-id"):
+            value = exc.response.headers.get(name) if exc.response is not None else None
+            if value:
+                headers[name] = value
+        response = httpx.Response(status, headers=headers, text=str(exc.message or "")[:500], request=request)
+        return httpx.HTTPStatusError(f"Anthropic HTTP {exc.status_code}", request=request, response=response)
+    if isinstance(exc, anthropic.APITimeoutError):
+        return httpx.ReadTimeout("Anthropic request timed out", request=request)
+    if isinstance(exc, anthropic.APIConnectionError):
+        return httpx.ConnectError("Anthropic connection error", request=request)
+    return exc
+
+
 class LLMClient:
     """Thin LLM client supporting OpenAI-compatible and native Gemini endpoints.
 
@@ -452,6 +579,82 @@ class LLMClient:
         self._is_fallback: bool = False
         self._schema_unsupported: bool = False
         self._reasoning_unsupported: bool = False
+        self._is_anthropic: bool = _provider_name(base_url) == "anthropic"
+        self._anthropic = None  # SDK client, built on first use
+
+    # -- Anthropic Messages API (official SDK) --------------------------------
+
+    @property
+    def anthropic_client(self):
+        if self._anthropic is None:
+            self._anthropic = _make_anthropic_client(self.api_key)
+        return self._anthropic
+
+    def _chat_anthropic(
+        self,
+        messages: list[dict],
+        temperature: float | None,
+        max_tokens: int,
+        *,
+        json_mode: bool = False,
+        schema: dict | None = None,
+        effort: str | None = None,
+    ) -> str:
+        """One Messages call. System text goes in a cached top-level block.
+
+        The system prompt is the stable part (scoring: rubric, resume, rules),
+        so it carries cache_control; the per-job text stays in the user
+        message after the breakpoint. Raises _EmptyLLMResponse on an empty
+        reply or stop_reason max_tokens, _ClaudeRefusal on a refusal, and the
+        httpx error types for HTTP / transport failures.
+        """
+        import anthropic
+
+        if temperature is not None:
+            log.debug("Dropping temperature=%s for %s (Claude takes the default)", temperature, self.model)
+        system_text = "\n\n".join(m.get("content") or "" for m in messages if m.get("role") == "system")
+        if json_mode and schema is None:
+            system_text = f"{system_text}\n\n{_CLAUDE_JSON_INSTRUCTION}" if system_text else _CLAUDE_JSON_INSTRUCTION
+        turns = [
+            {"role": m["role"], "content": m.get("content") or ""}
+            for m in messages
+            if m.get("role") in ("user", "assistant")
+        ]
+        kwargs: dict = {"model": self.model, "max_tokens": max_tokens, "messages": turns}
+        if system_text:
+            kwargs["system"] = [{"type": "text", "text": system_text, "cache_control": {"type": "ephemeral"}}]
+        output_config: dict = {}
+        if effort:
+            if effort in _CLAUDE_EFFORTS:
+                output_config["effort"] = effort
+            else:
+                log.debug("Ignoring unknown effort %r for %s", effort, self.model)
+        if schema is not None:
+            output_config["format"] = {"type": "json_schema", "schema": _claude_schema(schema)}
+        if output_config:
+            kwargs["output_config"] = output_config
+
+        try:
+            resp = self.anthropic_client.messages.create(**kwargs)
+        except anthropic.APIError as exc:
+            raise _as_httpx_error(exc) from exc
+
+        usage = getattr(resp, "usage", None)
+        if usage is not None:
+            record_usage("anthropic", self.model, usage.model_dump() if hasattr(usage, "model_dump") else dict(usage))
+        stop = getattr(resp, "stop_reason", None)
+        if stop == "refusal":
+            details = getattr(resp, "stop_details", None)
+            log.warning("Claude refused (%s, category=%s)", self.model, getattr(details, "category", None))
+            raise _ClaudeRefusal("Claude refused the request")
+        text = "".join(getattr(b, "text", "") for b in (resp.content or []) if getattr(b, "type", "") == "text")
+        if stop == "max_tokens":
+            log.warning("Claude hit max_tokens=%d (%s)", max_tokens, self.model)
+            raise _EmptyLLMResponse("LLM response truncated at max_tokens")
+        if not text.strip():
+            log.warning("Empty Claude content (stop_reason=%s)", stop)
+            raise _EmptyLLMResponse("Empty LLM response")
+        return _json_text(text) if (json_mode or schema is not None) else text
 
     # -- Native Gemini API --------------------------------------------------
 
@@ -618,6 +821,9 @@ class LLMClient:
         empty_attempts = 0
         for attempt in range(_MAX_RETRIES):
             try:
+                if self._is_anthropic:
+                    return self._chat_anthropic(messages, temperature, max_tokens, json_mode=json_mode)
+
                 if native_this_call:
                     return self._chat_native_gemini(
                         messages, temperature, max_tokens, json_mode=json_mode
@@ -625,9 +831,10 @@ class LLMClient:
 
                 return self._chat_compat(messages, temperature, max_tokens, json_mode=json_mode)
 
-            except _EmptyLLMResponse:
+            except _EmptyLLMResponse as exc:
                 empty_attempts += 1
-                if empty_attempts <= _EMPTY_RETRIES:
+                # A refusal would only repeat: go straight to the fallback.
+                if empty_attempts <= _EMPTY_RETRIES and not isinstance(exc, _ClaudeRefusal):
                     log.warning(
                         "Empty response from %s; retrying (%d/%d)",
                         self.model, empty_attempts, _EMPTY_RETRIES,
@@ -758,6 +965,8 @@ class LLMClient:
         Other 4xx (401/402/403 billing) raise httpx.HTTPStatusError at once; empty
         content raises _EmptyLLMResponse (callers retry).
         """
+        if self._is_anthropic:
+            return self._structured_anthropic(messages, schema, max_tokens, reasoning_effort, on_retry)
         if not self._is_gemini and not self._schema_unsupported:
             headers = {"Content-Type": "application/json"}
             if self.api_key:
@@ -796,6 +1005,48 @@ class LLMClient:
         return self.chat(messages, temperature=temperature, max_tokens=max_tokens, json_mode=True,
                          on_retry=on_retry)
 
+    def _structured_anthropic(
+        self,
+        messages: list[dict],
+        schema: dict,
+        max_tokens: int,
+        reasoning_effort: str | None,
+        on_retry: RetryHook | None,
+    ) -> str:
+        """chat_structured on Claude: output_config.format json_schema + effort.
+
+        Same retry contract as the OpenAI-compatible path (429/5xx/transport
+        with jittered backoff, on_retry told about each). Empty or truncated
+        replies raise _EmptyLLMResponse for the caller to retry; a refusal goes
+        to the Gemini fallback once, since asking Claude again will not help.
+        """
+        effort = reasoning_effort or _CLAUDE_DEFAULT_STRUCTURED_EFFORT.get(self.model)
+        attempts = _structured_attempts()
+        for attempt in range(attempts):
+            status, retry_resp = 0, None
+            try:
+                return self._chat_anthropic(messages, None, max_tokens, schema=schema, effort=effort)
+            except _ClaudeRefusal:
+                fallback_text = self._try_fallback(messages, None, max_tokens, json_mode=True)
+                if fallback_text is not None:
+                    return fallback_text
+                raise _EmptyLLMResponse("Claude refused and no fallback is configured") from None
+            except httpx.HTTPStatusError as exc:
+                status, retry_resp = exc.response.status_code, exc.response
+                if status not in _RETRY_STATUS or attempt >= attempts - 1:
+                    raise
+            except (httpx.TimeoutException, httpx.TransportError):
+                if attempt >= attempts - 1:
+                    raise
+            wait = backoff_wait(retry_resp, attempt)
+            log.warning(
+                "LLM HTTP %s from %s (structured). Waiting %.1fs before retry %d/%d.",
+                status or "transport error", self.model, wait, attempt + 1, attempts - 1,
+            )
+            if on_retry is None or not on_retry(status, wait):
+                time.sleep(wait)
+        raise RuntimeError("LLM request failed after all retries")
+
     def _post_structured(self, payload: dict, headers: dict) -> httpx.Response | None:
         """One json_schema POST. None when the provider rejects json_schema (now sticky)."""
         resp = self._client.post(f"{self.base_url}/chat/completions", json=payload, headers=headers)
@@ -816,6 +1067,11 @@ class LLMClient:
 
     def close(self) -> None:
         self._client.close()
+        if self._anthropic is not None:
+            try:
+                self._anthropic.close()
+            except Exception:  # noqa: BLE001 - closing is best effort
+                pass
         if self._fallback is not None:
             self._fallback.close()
 
@@ -829,6 +1085,10 @@ class _GeminiCompatForbidden(Exception):
 
 class _EmptyLLMResponse(RuntimeError):
     """The provider returned a 2xx with empty/blank content (retryable)."""
+
+
+class _ClaudeRefusal(_EmptyLLMResponse):
+    """Claude ended with stop_reason "refusal" (handled like an empty reply)."""
 
 
 # ---------------------------------------------------------------------------
