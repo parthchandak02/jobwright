@@ -14,7 +14,7 @@ export const APP_SHELL_HEADER_HEIGHT =
 export const APP_SHELL_HEADER = `${APP_SHELL_HEADER_HEIGHT} app-shell-header`
 
 /**
- * jobwright mark (option 3, simplified): doc + check, stroke-only.
+ * jobwright mark (folded page, chosen 2026-11-30): a page with a turned corner and a check, stroke-only.
  * Uses currentColor so it sits cleanly on the sidebar without a badge box.
  */
 export function BrandLogo({ className, title = 'jobwright' }: Props) {
@@ -29,10 +29,9 @@ export function BrandLogo({ className, title = 'jobwright' }: Props) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <rect x="8" y="6" width="16" height="20" rx="2.5" strokeWidth="2" />
-      <path d="M11.5 11.5h9" strokeWidth="2" />
-      <path d="M11.5 16h6" strokeWidth="2" opacity="0.55" />
-      <path d="M17.5 21.5l2 2 4.5-4.5" strokeWidth="2" />
+      <path d="M9.5 4.5h9L25 11v15a2 2 0 0 1-2 2H9.5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z" strokeWidth="2.25" />
+      <path d="M18.5 4.5V11H25" strokeWidth="2.25" />
+      <path d="M11.5 20l3 3 6.5-7" strokeWidth="2.25" />
     </svg>
   )
 }

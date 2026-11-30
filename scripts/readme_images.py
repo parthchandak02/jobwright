@@ -608,8 +608,8 @@ def frame_phone(png: bytes) -> Image.Image:
 
 LOGO_SVG = (
     '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">'
-    '<rect x="8" y="6" width="16" height="20" rx="2.5" stroke-width="2"/><path d="M11.5 11.5h9" stroke-width="2"/>'
-    '<path d="M11.5 16h6" stroke-width="2" opacity="0.55"/><path d="M17.5 21.5l2 2 4.5-4.5" stroke-width="2"/></svg>'
+    '<path d="M9.5 4.5h9L25 11v15a2 2 0 0 1-2 2H9.5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z" stroke-width="2.25"/>'
+    '<path d="M18.5 4.5V11H25" stroke-width="2.25"/><path d="M11.5 20l3 3 6.5-7" stroke-width="2.25"/></svg>'
 )
 FONT = ('ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, '
         'Roboto, "Helvetica Neue", Arial, sans-serif')
