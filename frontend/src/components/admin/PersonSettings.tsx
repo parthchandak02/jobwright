@@ -1,8 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { AlertTriangle, LayoutGrid, MoreHorizontal, Play, Trash2, UserCog } from 'lucide-react'
+import { AlertTriangle, LayoutGrid, MoreHorizontal, Trash2, UserCog } from 'lucide-react'
 import { ChipInput } from '@/components/ChipInput'
 import { FormField } from '@/components/FormField'
-import { WhatsAppIcon } from '@/components/WhatsAppIcon'
 import { ChatField } from '@/components/admin/ChatField'
 import { StatusDot } from '@/components/admin/StatusDot'
 import { fmtLastBrief, personStatus, toTimeValue } from '@/components/admin/adminFormat'
@@ -15,7 +14,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import type { AdminOverviewUser, AdminUserPatch } from '@/lib/api'
 import { useDebouncedCallback } from '@/lib/useDebouncedCallback'
@@ -26,8 +24,6 @@ export type SaveState = 'saving' | 'saved' | 'error' | undefined
 export type PersonActions = {
   onPatch: (patch: AdminUserPatch) => void
   onOpen: (path: '/' | '/profile' | '/welcome') => void
-  onSendTest: () => void
-  onRun: () => void
   onRemove: () => void
 }
 
@@ -37,8 +33,6 @@ type Props = Pick<PersonActions, 'onPatch' | 'onOpen'> & {
   /** `inline` = two columns in the desktop row; `sheet` = one column in the phone sheet. */
   layout?: 'inline' | 'sheet'
 }
-
-const TOP_N = [5, 10, 15, 20, 0]
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -124,28 +118,16 @@ function ProblemLine({ children }: { children: ReactNode }) {
 export function PersonSettings({ user: u, id, onPatch, onOpen, layout = 'inline' }: Props) {
   const serverTime = toTimeValue(u.hour, u.minute)
   const [time, setTime] = useState(serverTime)
-  const [followup, setFollowup] = useState(String(u.followup_days ?? 10))
   useEffect(() => setTime(serverTime), [serverTime])
-  useEffect(() => setFollowup(String(u.followup_days ?? 10)), [u.followup_days])
 
   const saveTime = useDebouncedCallback((v: string) => {
     const m = v.match(/^(\d{1,2}):(\d{2})$/)
     if (!m || v === serverTime) return
     onPatch({ hour: Number(m[1]), minute: Number(m[2]) })
   })
-  const saveFollowup = useDebouncedCallback((v: string) => {
-    const n = Math.round(Number(v))
-    if (!v || !Number.isFinite(n)) return
-    const days = Math.min(90, Math.max(1, n))
-    if (days !== u.followup_days) onPatch({ followup_days: days })
-  })
 
   const pending = !u.setup_complete
   const target = u.whatsapp?.target || ''
-  const cutoffs = [...new Set([5, 6, 7, 8, 9, ...(u.notify_threshold != null ? [u.notify_threshold] : [])])].sort(
-    (a, b) => a - b,
-  )
-  const rec = u.recommended_threshold
   const first = u.name.split(' ')[0] || u.name
 
   return (
@@ -216,89 +198,16 @@ export function PersonSettings({ user: u, id, onPatch, onOpen, layout = 'inline'
               checked={u.search_enabled !== false}
               onChange={(search_enabled) => onPatch({ search_enabled })}
             />
-            <div className="grid grid-cols-2 gap-x-4 gap-y-field sm:grid-cols-3">
-              <FormField label="Sends at" htmlFor={`${id}-time`}>
-                <Input
-                  id={`${id}-time`}
-                  type="time"
-                  value={time}
-                  onChange={(e) => {
-                    setTime(e.target.value)
-                    saveTime(e.target.value)
-                  }}
-                />
-              </FormField>
-              <FormField
-                label="Cutoff"
-                htmlFor={`${id}-cutoff`}
-                hint={rec != null && rec !== u.notify_threshold ? `Recommended ${rec}+` : 'Minimum score'}
-              >
-                <Select
-                  value={u.notify_threshold != null ? String(u.notify_threshold) : undefined}
-                  onValueChange={(v) => onPatch({ notify_threshold: Number(v) })}
-                >
-                  <SelectTrigger id={`${id}-cutoff`} className="w-full">
-                    <SelectValue placeholder="—" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {cutoffs.map((n) => (
-                      <SelectItem key={n} value={String(n)}>
-                        {n}+{rec === n ? ' (recommended)' : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </FormField>
-              <FormField label="List size" htmlFor={`${id}-size`} className="col-span-2 sm:col-span-1">
-                <Select value={String(u.brief_top_n ?? 0)} onValueChange={(v) => onPatch({ brief_top_n: Number(v) })}>
-                  <SelectTrigger id={`${id}-size`} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {[...new Set([...TOP_N, u.brief_top_n ?? 0])].map((n) => (
-                      <SelectItem key={n} value={String(n)}>
-                        {n ? `Top ${n}` : 'All matches'}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </FormField>
-            </div>
-            <SwitchRow
-              id={`${id}-gate`}
-              label="Review first"
-              hint="Send a short list to review. Resumes are made only for jobs they pick."
-              checked={u.human_gate}
-              onChange={(human_gate) => onPatch({ human_gate })}
-            />
-            <SwitchRow
-              id={`${id}-weekly`}
-              label="Weekly summary"
-              hint="A short recap on WhatsApp every Sunday evening."
-              checked={u.weekly_summary}
-              onChange={(weekly_summary) => onPatch({ weekly_summary })}
-            />
-            <FormField
-              label="Follow-up reminder"
-              htmlFor={`${id}-followup`}
-              hint="Days after applying with no news before we remind them."
-            >
-              <div className="flex items-center gap-2">
-                <Input
-                  id={`${id}-followup`}
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={90}
-                  value={followup}
-                  onChange={(e) => {
-                    setFollowup(e.target.value)
-                    saveFollowup(e.target.value)
-                  }}
-                  className="w-20 tabular-nums"
-                />
-                <span className="text-body text-muted-foreground">days</span>
-              </div>
+            <FormField label="Sends at" htmlFor={`${id}-time`} className="max-w-48">
+              <Input
+                id={`${id}-time`}
+                type="time"
+                value={time}
+                onChange={(e) => {
+                  setTime(e.target.value)
+                  saveTime(e.target.value)
+                }}
+              />
             </FormField>
           </>
         )}
@@ -309,10 +218,8 @@ export function PersonSettings({ user: u, id, onPatch, onOpen, layout = 'inline'
 
 type ActionsProps = Omit<PersonActions, 'onPatch'> & { user: AdminOverviewUser; className?: string }
 
-/** Navigation (ghost), real-world sends (secondary with icon, confirmed), Remove in the "⋯" menu. */
-export function PersonActionBar({ user: u, onOpen, onSendTest, onRun, onRemove, className }: ActionsProps) {
-  const pending = !u.setup_complete
-  const target = u.whatsapp?.target || ''
+/** Navigation (ghost), Remove in the "⋯" menu. */
+export function PersonActionBar({ user: u, onOpen, onRemove, className }: ActionsProps) {
   return (
     <div className={cn('flex flex-wrap items-center gap-2', className)}>
       <div className="flex items-center gap-1 max-sm:w-full max-sm:[&>*]:flex-1">
@@ -324,28 +231,6 @@ export function PersonActionBar({ user: u, onOpen, onSendTest, onRun, onRemove, 
         </Button>
       </div>
       <div className="flex flex-1 items-center justify-end gap-2 max-sm:w-full">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={!target}
-          title={target ? undefined : 'Pick a chat first'}
-          onClick={onSendTest}
-          className="max-sm:flex-1"
-        >
-          <WhatsAppIcon className="text-muted-foreground" /> Send test
-        </Button>
-        {!pending ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={!target}
-            title={target ? undefined : 'Pick a chat first'}
-            onClick={onRun}
-            className="max-sm:flex-1"
-          >
-            <Play /> Run search now
-          </Button>
-        ) : null}
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button size="icon-sm" variant="ghost" aria-label={`More actions for ${u.name}`} className="max-sm:size-11">

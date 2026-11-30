@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { apiFetch, jobPath } from '@/lib/api'
+import { apiFetch, jobPath, type WarmIntro } from '@/lib/api'
 import { errorMessage } from '@/lib/utils'
 
 export type ConnectionContact = {
@@ -28,6 +28,8 @@ export type ConnectionsData = {
   csv_contacts: ConnectionContact[]
   web_contacts: ConnectionContact[]
   manual_contacts: ConnectionContact[]
+  /** Best ranked 1st-degree contact with a message draft (null without connections.csv). */
+  warm_intro?: WarmIntro | null
 }
 
 type SearchResult = ConnectionContact

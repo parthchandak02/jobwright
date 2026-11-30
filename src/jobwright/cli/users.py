@@ -24,7 +24,7 @@ def users_add(
     ),
     apply_enabled: bool = typer.Option(
         False, "--apply/--no-apply",
-        help="Enable gated live apply for this user (default: off / find-only).",
+        help="Let this person's own Claude press Submit itself (default: off, the person submits).",
     ),
     schedule: str = typer.Option(
         "0 */3 * * 1-5", "--schedule",
@@ -184,7 +184,7 @@ def users_remove(
 def users_set(
     user_id: str = typer.Argument(...),
     apply_enabled: Optional[bool] = typer.Option(
-        None, "--apply/--no-apply", help="Toggle live apply.",
+        None, "--apply/--no-apply", help="Let their own Claude press Submit itself (apply_enabled).",
     ),
     whatsapp: Optional[str] = typer.Option(None, "--whatsapp", "-w"),
     name: Optional[str] = typer.Option(None, "--name", "-n"),
@@ -212,7 +212,7 @@ def users_set(
     ),
     apply_via: str | None = typer.Option(
         None, "--apply-via",
-        help="Who applies: connector (the person's own Claude, default), server (runner) or off.",
+        help="Who applies: connector (the person's own Claude, default) or off.",
     ),
 ) -> None:
     """Update fields on an existing user."""

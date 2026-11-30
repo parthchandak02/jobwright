@@ -2,8 +2,7 @@
 
 The person's Claude (claude.ai / Desktop / mobile, with Claude in Chrome in the
 person's own browser) fills and sends the form; jobwright spends no model
-tokens. jobwright's part is the same as for the server runner
-(``apply/runner.py``): gates before, evidence after.
+tokens. jobwright's part: gates before, evidence after.
 
 - ``application_packet``: everything Claude may use for one job (contact
   details, saved answers, missing attestations, materials as short-lived
@@ -11,7 +10,7 @@ tokens. jobwright's part is the same as for the server runner
   Submit.
 - ``start_application``: runs the gates and atomically *claims* the job
   (a ``submissions`` row with outcome ``claimed`` and ``jobs.apply_status =
-  in_progress``), so two clients, or the server runner, never apply twice.
+  in_progress``), so two clients never apply twice.
   A claim lapses after ``CLAIM_SECONDS``. A picked job's pick becomes
   ``claimed``.
 - ``record_submission``: closes the claim with what was sent. Applied only
@@ -301,8 +300,7 @@ def evaluate(job: dict, user_id: str, *, client_id: str | None = None, person_co
           "operator stopped all applications (JOBWRIGHT_APPLY_KILL)" if safety.kill_switch_on() else "off")
     via = getattr(user, "apply_via", "connector") if user else "off"
     check("apply_via", via == "connector",
-          "applies through your Claude" if via == "connector" else
-          ("applying is turned off in Settings" if via == "off" else "this profile uses the server runner"))
+          "applies through your Claude" if via == "connector" else "applying is turned off in Settings")
     paused = bool(user and user.apply_paused)
     check("paused", not paused, (user.apply_paused_reason or "paused") if paused else "not paused")
     cap = user.apply_daily_cap if user else 0
@@ -323,11 +321,8 @@ def evaluate(job: dict, user_id: str, *, client_id: str | None = None, person_co
           f"(limit {emp_cap})")
     mine = [c for c in active_claims(conn, job_url=url)]
     theirs = [c for c in mine if c.get("client_id") != client_id]
-    status = job.get("apply_status")
-    server_busy = status == "in_progress" and not str(job.get("agent_id") or "").startswith("connector-")
-    check("claim", not theirs and not server_busy,
-          "another Claude or the server runner is applying to this job now" if theirs or server_busy else
-          ("you already claimed it" if mine else "free"))
+    check("claim", not theirs,
+          "another Claude is applying to this job now" if theirs else ("you already claimed it" if mine else "free"))
     pick = _pick_for(url, conn)
     pick_ok, pick_detail = True, "not one of today's picks"
     if pick:
@@ -411,9 +406,47 @@ def _linkedin_only(job: dict) -> bool:
     return target == "linkedin.com" or target.endswith(".linkedin.com")
 
 
+def _cover_letter_text(job: dict) -> str | None:
+    """The tailored cover letter as plain text (Markdown / text source only), or None."""
+    from jobwright.scoring.materials_format import resolve_material_path
+
+    try:
+        path = resolve_material_path(job.get("cover_letter_path"))
+    except Exception:  # noqa: BLE001
+        path = None
+    if not path or not Path(path).is_file() or Path(path).suffix.lower() not in (".md", ".txt"):
+        return None
+    try:
+        return Path(path).read_text(encoding="utf-8") or None
+    except OSError:
+        return None
+
+
+def contact_from_profile(profile: dict) -> dict:
+    """Contact details from a jobwright profile.json (name, email, phone, links, current role)."""
+    personal = (profile or {}).get("personal") or {}
+    exp = (profile or {}).get("experience") or {}
+    full = (personal.get("full_name") or "").strip()
+    parts = full.split()
+    loc = ", ".join(p for p in (personal.get("city"), personal.get("province_state"), personal.get("country")) if p)
+    return {
+        "full_name": full,
+        "first_name": parts[0] if parts else "",
+        "last_name": parts[-1] if len(parts) > 1 else "",
+        "preferred_name": personal.get("preferred_name") or "",
+        "email": personal.get("email") or "",
+        "phone": personal.get("phone") or "",
+        "location": loc,
+        "linkedin_url": personal.get("linkedin_url") or "",
+        "github_url": personal.get("github_url") or "",
+        "website_url": personal.get("website_url") or personal.get("portfolio_url") or "",
+        "current_company": exp.get("current_company") or "",
+        "current_title": exp.get("current_job_title") or "",
+    }
+
+
 def _materials(job: dict, full_name: str, link: Callable[..., dict]) -> dict:
     """Resume and cover letter files (PDF first), each with a ready browser_upload snippet."""
-    from jobwright.apply.runner import materials_for
     from jobwright.connector.materials import base_resume_files, ensure_docx, ensure_pdf
 
     def files(kind: str, pdf: Path | None, docx: Path | None) -> dict | None:
@@ -446,12 +479,11 @@ def _materials(job: dict, full_name: str, link: Callable[..., dict]) -> dict:
     if cover_md and cover_md.is_file():
         cdocx = Path(job["cover_letter_docx_path"]) if job.get("cover_letter_docx_path") else None
         cover = files("cover", ensure_pdf(cover_md), cdocx if cdocx and cdocx.is_file() else ensure_docx(cover_md))
-    mats = materials_for(job)
     return {
         "resume_tailored": tailored,
         "resume": resume,
         "cover_letter": cover,
-        "cover_letter_text": mats.cover_letter_text or None,
+        "cover_letter_text": _cover_letter_text(job),
         "upload": {"how": UPLOAD_HOW, "fallback": UPLOAD_FALLBACK},
         "note": "Download links expire in 15 minutes; call get_application_packet again for fresh ones.",
     }
@@ -540,7 +572,6 @@ def _find_employer_link(job: dict, conn) -> dict | None:
 def application_packet(job: dict, user_id: str, *, link: Callable[..., dict] | None = None,
                        client_id: str | None = None, person_confirmed: bool = False, conn=None) -> dict:
     from jobwright.apply.ats import ats_family
-    from jobwright.apply.ats.forms import contact_from_profile
 
     conn = conn or get_connection()
     expire_claims(conn)
@@ -710,7 +741,7 @@ def start_application(job: dict, user_id: str, *, client_id: str, client_name: s
 
 
 def _clean_fields(fields: list[dict], bank) -> tuple[list[dict], list[str]]:
-    from jobwright.apply.fill import FieldRecord
+    from jobwright.apply.evidence import FieldRecord
 
     out: list[dict] = []
     warnings: list[str] = []
@@ -767,7 +798,7 @@ def record_submission(job: dict, user_id: str, *, client_id: str, client_name: s
                       confirmation_url: str = "", screenshot_png_base64: str | None = None, notes: str = "",
                       conn=None) -> dict:
     """Close this client's claim with what was sent. Returns the stored result."""
-    from jobwright.apply.fill import Need
+    from jobwright.apply.evidence import Need
     from jobwright.database import advance_funnel
 
     conn = conn or get_connection()

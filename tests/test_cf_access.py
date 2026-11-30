@@ -231,5 +231,5 @@ def test_login_changes_trigger_best_effort_sync(api_env, monkeypatch):
     monkeypatch.setattr(cf_access, "apply_sync", lambda client=None: {"applied": True, "add": ["a@example.com"], "remove": []})
     res = client.put("/api/admin/settings", json={"admins": ["boss@example.com", "a@example.com"]}, headers=boss)
     assert res.status_code == 200 and res.json()["access_sync"]["ok"] is True
-    res = client.patch(f"/api/admin/users/{uid}", json={"human_gate": True}, headers=boss)
+    res = client.patch(f"/api/admin/users/{uid}", json={"search_enabled": False}, headers=boss)
     assert res.json()["access_sync"] is None

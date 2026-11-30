@@ -48,7 +48,7 @@ GLOBAL_ENV="${JOBWRIGHT_ENV:-${JOBWRIGHT_REPO:-${REPO_ROOT:-}}/${DOTENV}}"
 # retries no longer happen. JOBWRIGHT_LLM_MODEL overrides.
 export LLM_MODEL="${JOBWRIGHT_LLM_MODEL:-${LLM_MODEL:-accounts/fireworks/models/glm-5p3-flash}}"
 export APPLY_DRY_RUN=true
-# Daily cron: JobSpy+Workday tier-1 only; skip smart-extract. Set DISCOVER_MODE=full for weekly deep crawl.
+# Daily cron: JobSpy + impact boards (Workday only with DISCOVER_WORKDAY=1); skip smart-extract. Set DISCOVER_MODE=full for weekly deep crawl.
 export DISCOVER_MODE="${DISCOVER_MODE:-fast}"
 unset APPLY_LIVE 2>/dev/null || true
 

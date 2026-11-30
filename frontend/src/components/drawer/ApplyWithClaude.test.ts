@@ -41,7 +41,7 @@ const FAKE_JOB = {
 
 const CONNECTED_STATUS: ConnectorStatus = {
   enabled: true, url: 'https://jobwright.example.com/mcp', apply_via: 'connector', apply_enabled: false,
-  apply_min_score: 8, apply_daily_cap: 2, can_choose_server: false, scopes: [],
+  apply_min_score: 8, apply_daily_cap: 2, scopes: [],
   clients: [{ id: 'grant-1', client_name: 'Claude', email: 'alex@example.com', scopes: ['jobs:read', 'jobs:write', 'apply'], created_at: 1790000000, last_used_at: 1790500000, active: true }],
   missing_answers: 0, apply_paused: false,
   daily_pick: { scheduled: true, time: '07:30', days: 'daily', next_at: null, apply_at: null, veto_minutes: 180 },

@@ -260,52 +260,6 @@ def _setup_ai_features() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Auto-Apply
-# ---------------------------------------------------------------------------
-
-def _setup_auto_apply() -> None:
-    """Configure autonomous job application (requires Claude Code CLI)."""
-    console.print(Panel(
-        "[bold]Step 5: Auto-Apply (optional)[/bold]\n"
-        "jobwright can autonomously fill and submit job applications\n"
-        "using Claude Code as the browser agent."
-    ))
-
-    if not Confirm.ask("Enable autonomous job applications?", default=True):
-        console.print("[dim]You can apply manually using the tailored resumes jobwright generates.[/dim]")
-        return
-
-    # Check for Claude Code CLI
-    if shutil.which("claude"):
-        console.print("[green]Claude Code CLI detected.[/green]")
-    else:
-        console.print(
-            "[yellow]Claude Code CLI not found on PATH.[/yellow]\n"
-            "Install it from: [bold]https://claude.ai/code[/bold]\n"
-            "Auto-apply won't work until Claude Code is installed."
-        )
-
-    # Optional: CapSolver for CAPTCHAs
-    console.print("\n[dim]Some job sites use CAPTCHAs. CapSolver can handle them automatically.[/dim]")
-    if Confirm.ask("Configure CapSolver API key? (optional)", default=False):
-        capsolver_key = Prompt.ask("CapSolver API key")
-        # Append to the single global .env or create it
-        env_path = config.global_env_path()
-        if env_path.exists():
-            existing = env_path.read_text(encoding="utf-8")
-            if "CAPSOLVER_API_KEY" not in existing:
-                config.write_private_text(
-                    env_path,
-                    existing.rstrip() + f"\nCAPSOLVER_API_KEY={capsolver_key}\n",
-                )
-        else:
-            config.write_private_text(env_path, f"# jobwright configuration\nCAPSOLVER_API_KEY={capsolver_key}\n")
-        console.print("[green]CapSolver key saved.[/green]")
-    else:
-        console.print("[dim]Skipped. Add CAPSOLVER_API_KEY to .env later if needed.[/dim]")
-
-
-# ---------------------------------------------------------------------------
 # Main entry
 # ---------------------------------------------------------------------------
 
@@ -341,17 +295,13 @@ def run_wizard() -> None:
     _setup_ai_features()
     console.print()
 
-    # Step 5: Auto-apply (Claude Code detection)
-    _setup_auto_apply()
-    console.print()
-
     # Done — show tier status
     from jobwright.config import get_tier, TIER_LABELS, TIER_COMMANDS
 
     tier = get_tier()
 
     tier_lines: list[str] = []
-    for t in range(1, 4):
+    for t in range(1, 3):
         label = TIER_LABELS[t]
         cmds = ", ".join(f"[bold]{c}[/bold]" for c in TIER_COMMANDS[t])
         if t <= tier:
@@ -364,8 +314,6 @@ def run_wizard() -> None:
     unlock_hint = ""
     if tier == 1:
         unlock_hint = "\n[dim]To unlock Tier 2: configure an LLM API key (re-run [bold]jobwright init[/bold]).[/dim]"
-    elif tier == 2:
-        unlock_hint = "\n[dim]To unlock Tier 3: install Claude Code CLI + Chrome.[/dim]"
 
     console.print(
         Panel.fit(

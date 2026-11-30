@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -37,7 +38,8 @@ def _insert_job(conn: sqlite3.Connection, url: str, **cols) -> None:
         "location": "San Francisco, CA",
         "salary": "$150k",
         "fit_score": 8,
-        "discovered_at": "2026-01-01T00:00:00+00:00",
+        # Fresh: the list leaves out postings older than notify.MAX_POSTING_AGE_DAYS.
+        "discovered_at": datetime.now(timezone.utc).isoformat(),
         "funnel_stage": "prepare",
     }
     defaults.update(cols)

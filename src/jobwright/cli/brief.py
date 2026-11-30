@@ -170,6 +170,31 @@ def briefstats_cmd(
                   "per brief[/dim]")
 
 
+def metrics_cmd(
+    days: int = typer.Option(14, "--days", help="Number of days to show (today included)."),
+) -> None:
+    """Daily use of the list: sent, quiet notes, applied within 72h, contacts messaged, check-ins, outcomes, sources."""
+    from jobwright.config import get_active_user_id
+    from jobwright.metrics import daily_metrics, summary_line
+
+    bootstrap()
+    if not get_active_user_id():
+        console.print("[red]No active user.[/red] Set one with: jobwright --user <id> metrics")
+        raise typer.Exit(code=1)
+    rows = daily_metrics(days=max(1, days))
+    table = Table(title=f"Daily metrics (last {days}d)", show_header=True, header_style="bold cyan")
+    for col, justify in (("date", "left"), ("list", "right"), ("quiet", "right"), ("applied<72h", "right"),
+                         ("messaged", "right"), ("check-ins", "right"), ("outcomes", "right"),
+                         ("new jobs by source", "left")):
+        table.add_column(col, justify=justify)
+    for r in rows:
+        sources = ", ".join(f"{k} {v}" for k, v in r["new_jobs"].items()) or "0"
+        table.add_row(r["date"], str(r["list_sent"]), "yes" if r["quiet_note"] else "", str(r["applied_72h"]),
+                      str(r["contacts_messaged"]), str(r["checkin_answers"]), str(r["outcomes"]), sources)
+    console.print(table)
+    console.print(f"[dim]{summary_line(days=7)}[/dim]")
+
+
 def dedupe(
     apply_changes: bool = typer.Option(
         False, "--apply", help="Close duplicates and tombstone their URLs (default: preview only).",

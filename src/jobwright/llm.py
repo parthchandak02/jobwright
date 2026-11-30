@@ -11,7 +11,7 @@ Auto-detects provider from environment (first match wins):
 LLM_MODEL env var overrides the model name for the active provider. Claude is
 only used when the model is named (LLM_MODEL=claude-haiku-5-5 or a per-call
 model) and the key is set; the key is read from JOBWRIGHT_ANTHROPIC_API_KEY
-only, never ANTHROPIC_API_KEY (that one switches on the apply agent).
+only, never ANTHROPIC_API_KEY (kept separate so other tools on the host never spend it).
 """
 
 import contextvars
@@ -31,7 +31,7 @@ log = logging.getLogger(__name__)
 
 _FIREWORKS_BASE = "https://api.fireworks.ai/inference/v1"
 _ANTHROPIC_BASE = "https://api.anthropic.com"
-_ANTHROPIC_KEY_ENV = "JOBWRIGHT_ANTHROPIC_API_KEY"  # never ANTHROPIC_API_KEY (apply agent)
+_ANTHROPIC_KEY_ENV = "JOBWRIGHT_ANTHROPIC_API_KEY"  # never ANTHROPIC_API_KEY
 _FIREWORKS_DEFAULT_MODEL = "accounts/fireworks/models/glm-5p3-flash"
 _FIREWORKS_SHORT_MODELS = {
     "deepseek-v4-flash-0731": _FIREWORKS_DEFAULT_MODEL,

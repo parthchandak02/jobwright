@@ -74,6 +74,13 @@ def _followup_fields(d: dict, days: int | None) -> dict:
     return followup_state(d, last, resolve_days(days)) or empty
 
 
+def _checkin_fields(d: dict) -> dict:
+    from jobwright.followups import checkin_state
+
+    state = checkin_state(d)
+    return {"checkin_open": state["checkin_open"], "checkin_offer_no_response": state["checkin_offer_no_response"]}
+
+
 def _row_to_card(row, followup_days: int | None = None) -> dict:
     d = dict(row)
     gates = _gates(d)
@@ -128,6 +135,10 @@ def _row_to_card(row, followup_days: int | None = None) -> dict:
         "follow_up_at": d.get("follow_up_at"),
         "followed_up_at": d.get("followed_up_at"),
         **_followup_fields(d, followup_days),
+        **_checkin_fields(d),
+        "checkin_answer": d.get("checkin_answer"),
+        "checkin_answered_at": d.get("checkin_answered_at"),
+        "contact_messaged_at": d.get("contact_messaged_at"),
         "notes": d.get("notes"),
         "board_updated_by": d.get("board_updated_by"),
         "board_updated_at": d.get("board_updated_at"),
@@ -782,6 +793,45 @@ def followup(url: str, body: FollowupBody) -> dict:
         record_no_response(url, conn=conn)
     else:
         raise HTTPException(400, "action must be followed_up or no_response")
+    row = conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
+    return _row_to_card(row)
+
+
+class CheckinBody(BaseModel):
+    answer: Literal["interview", "rejected", "nothing_yet", "no_response"]
+
+
+@router.post("/jobs/{url:path}/checkin")
+def checkin(url: str, body: CheckinBody) -> dict:
+    """Outcome check-in ("Heard back?"): Interview, They said no, Nothing yet, No response."""
+    from jobwright.followups import record_checkin
+
+    url = resolve_job_key(url)
+    conn = get_connection()
+    row = conn.execute("SELECT funnel_stage FROM jobs WHERE url = ?", (url,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Job not found")
+    if row["funnel_stage"] != "applied":
+        raise HTTPException(400, "Only applied jobs have check-ins")
+    record_checkin(url, body.answer, conn=conn)
+    row = conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
+    return _row_to_card(row)
+
+
+class MessagedBody(BaseModel):
+    undo: bool = False
+
+
+@router.post("/jobs/{url:path}/contact-messaged")
+def contact_messaged(url: str, body: MessagedBody) -> dict:
+    """The warm intro's "Messaged" tap (``undo`` clears it)."""
+    from jobwright.network.warm import record_messaged
+
+    url = resolve_job_key(url)
+    conn = get_connection()
+    if not conn.execute("SELECT 1 FROM jobs WHERE url = ?", (url,)).fetchone():
+        raise HTTPException(404, "Job not found")
+    record_messaged(url, conn=conn, undo=body.undo)
     row = conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
     return _row_to_card(row)
 

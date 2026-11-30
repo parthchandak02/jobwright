@@ -8,15 +8,7 @@ import {
   type SaveState,
 } from '@/components/admin/PersonSettings'
 import { STATUS_TEXT, StatusDot } from '@/components/admin/StatusDot'
-import {
-  STATUS_LABEL,
-  chatDisplay,
-  fmtTime,
-  fmtTopN,
-  fmtUsage,
-  personStatus,
-  usageTitle,
-} from '@/components/admin/adminFormat'
+import { STATUS_LABEL, chatDisplay, fmtTime, personStatus } from '@/components/admin/adminFormat'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { AdminOverviewUser } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -32,7 +24,7 @@ type Props = PersonActions & {
 }
 
 export const PEOPLE_GRID =
-  'grid grid-cols-[minmax(0,1.25fr)_minmax(0,1.2fr)_5.25rem_3.75rem_4.25rem_4.5rem_6.5rem_1rem] items-center gap-x-4'
+  'grid grid-cols-[minmax(0,1.25fr)_minmax(0,1.2fr)_5.25rem_4.5rem_1rem] items-center gap-x-4'
 
 export function PeopleHeader() {
   return (
@@ -43,10 +35,7 @@ export function PeopleHeader() {
       <span>Person</span>
       <span>WhatsApp chat</span>
       <span>Sends at</span>
-      <span>Cutoff</span>
-      <span>List</span>
       <span className="text-right">New (7d)</span>
-      <span className="text-right">AI use (30d)</span>
       <span />
     </div>
   )
@@ -120,7 +109,7 @@ function TableRow({ user: u, expanded, onToggle, saveState, savedAt, onPatch, ..
           <ChatText u={u} />
         </span>
         {pending ? (
-          <span className="col-span-4 text-muted-foreground">
+          <span className="col-span-2 text-muted-foreground">
             <Sr>, </Sr>Waiting for setup
           </span>
         ) : (
@@ -129,14 +118,6 @@ function TableRow({ user: u, expanded, onToggle, saveState, savedAt, onPatch, ..
               <Sr>, sends at </Sr>
               {fmtTime(u.hour, u.minute)}
             </span>
-            <span>
-              <Sr>, cutoff </Sr>
-              {u.notify_threshold != null ? `${u.notify_threshold}+` : '—'}
-            </span>
-            <span>
-              <Sr>, list </Sr>
-              {fmtTopN(u.brief_top_n)}
-            </span>
             <span className="text-right">
               <Sr>, </Sr>
               {u.counts?.new_7d ?? 0}
@@ -144,10 +125,6 @@ function TableRow({ user: u, expanded, onToggle, saveState, savedAt, onPatch, ..
             </span>
           </>
         )}
-        <span className="truncate text-right text-muted-foreground" title={usageTitle(u.cost_30d)}>
-          <Sr>, AI use </Sr>
-          {fmtUsage(u.cost_30d)}
-        </span>
         <ChevronDown
           className={cn(
             'size-4 justify-self-end text-muted-foreground transition-transform duration-(--dur-2)',
@@ -182,7 +159,7 @@ function CardRow({ user: u, onToggle }: Props) {
     ? [chat?.label ?? 'No chat yet']
     : searchPaused(u)
       ? ['Search paused', chat?.label ?? 'No chat yet']
-      : [chat?.label ?? 'No chat yet', fmtTime(u.hour, u.minute), fmtTopN(u.brief_top_n)]
+      : [chat?.label ?? 'No chat yet', fmtTime(u.hour, u.minute)]
 
   return (
     <li className="min-w-0">
@@ -209,7 +186,7 @@ function CardRow({ user: u, onToggle }: Props) {
             {meta.join(' · ')}
           </span>
           {pending ? null : (
-            <Sr>{`, cutoff ${u.notify_threshold ?? 'not set'}+, ${u.counts?.new_7d ?? 0} new this week, AI use ${fmtUsage(u.cost_30d)}`}</Sr>
+            <Sr>{`, ${u.counts?.new_7d ?? 0} new this week`}</Sr>
           )}
         </span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

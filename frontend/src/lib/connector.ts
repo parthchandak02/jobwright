@@ -1,4 +1,4 @@
-import type { ApplyVia, ConnectedClaude } from '@/lib/api'
+import type { ConnectedClaude } from '@/lib/api'
 
 /** "today", "yesterday", "3 days ago", or a date, from a unix time in seconds. */
 export function relativeDay(seconds: number | null | undefined, now: Date = new Date()): string {
@@ -22,12 +22,3 @@ export function describeClient(c: ConnectedClaude, now: Date = new Date()): stri
   return `${may} · connected ${relativeDay(c.created_at, now)} · last used ${relativeDay(c.last_used_at, now)}`
 }
 
-export const APPLY_VIA_OPTIONS: { value: ApplyVia; label: string; hint: string }[] = [
-  {
-    value: 'connector',
-    label: 'My Claude',
-    hint: 'Your own Claude fills applications in your browser, with your saved answers only.',
-  },
-  { value: 'off', label: 'Nobody', hint: 'No applications are sent for you. You can still apply by hand.' },
-  { value: 'server', label: 'jobwright', hint: 'The operator’s server applies for you (admins only).' },
-]

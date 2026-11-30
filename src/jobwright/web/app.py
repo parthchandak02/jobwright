@@ -29,11 +29,11 @@ from jobwright.web.routers import (
     board_router,
     connections_router,
     connector_router,
+    criteria_router,
     jobs_router,
     materials_router,
     notify_router,
     onboarding_router,
-    quality_router,
     runs_router,
     settings_router,
     system_router,
@@ -73,7 +73,7 @@ app.include_router(onboarding_router)
 app.include_router(whatsapp_router)
 app.include_router(board_router)
 # Specific /jobs/{url}/… routes must register before the greedy /jobs/{url:path} catch-all.
-app.include_router(quality_router)
+app.include_router(criteria_router)
 app.include_router(materials_router)
 app.include_router(connections_router)
 app.include_router(jobs_router)

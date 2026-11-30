@@ -117,7 +117,7 @@ def build_summary(stats: dict, base_url: str, name: str = "") -> str:
         (stats["found"], "\U0001f50d " + _plural(stats["found"], "new job") + " found"),
         (stats["sent"], "\U0001f4e8 " + _plural(stats["sent"], "job") + " sent to you"),
         (stats["applied"], f"\u2705 {stats['applied']} applied"),
-        (stats["in_progress"], "\U0001f5e3\ufe0f " + _plural(stats["in_progress"], "job") + " moved to interviews"),
+        (stats["in_progress"], "\U0001f5e3\ufe0f " + _plural(stats["in_progress"], "job") + " now Interviewing"),
         (stats["offer"], "\U0001f389 " + _plural(stats["offer"], "offer")),
         (stats["closed"], f"\U0001f4c1 {stats['closed']} closed"),
     ]

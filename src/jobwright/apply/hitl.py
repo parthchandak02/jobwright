@@ -1,27 +1,18 @@
-"""Human-in-the-loop requests for apply runs (``pending_inputs`` table).
+"""Questions only the person can answer (``pending_inputs`` table).
 
-Three kinds:
+The person's own Claude raises them (``ask_questions``, connector tool
+``ask_person``, kind ``answer``, ``asked_by = 'connector'``) with optional
+choices; one WhatsApp message lists them, and the person answers in Settings,
+About you (Application details), on ``/apply/pending/<id>``, or by replying in
+WhatsApp (the group's Hermes agent runs ``jobwright --user <id> apply provide
+<ref> "<answer>"``). An answer is always saved for that exact question (custom
+answer) and, when the question maps to a standard answer key, to that key as
+well (always when Claude named the key, otherwise only when the key is still
+empty), so the next form with the same question fills itself.
 
-- ``captcha``: the run found a CAPTCHA. It keeps the browser open (up to
-  ``JOBWRIGHT_APPLY_WAIT_MINUTES``, default 20), posts a "finish this one" link
-  to the dashboard page ``/apply/pending/<id>`` (live screenshot + "I solved
-  it"), and waits. jobwright never solves CAPTCHAs or calls a solving service.
-- ``email_code``: the employer emailed the person a code. The run asks in the
-  person's WhatsApp group ("please paste the code from <company>") and waits;
-  the group's Hermes agent runs ``jobwright --user <id> apply provide <id> <code>``.
-  jobwright never reads anyone's email. The code is handed to the waiting run
-  through a 0600 file that the run deletes after reading; the table keeps only
-  a hash.
-- ``answer``: a required attestation (or other fact) is not in the answer
-  bank. The job is skipped right away (no waiting); the question is posted so
-  the person can reply, which saves the answer for this question and makes the
-  job eligible again. The person's own Claude raises these too
-  (``ask_questions``, connector tool ``ask_person``, ``asked_by = 'connector'``)
-  with optional choices; the person answers them in Settings → About you (Application details).
-  An answer is always saved for that exact question (custom answer) and, when
-  the question maps to a standard answer key, to that key as well (always when
-  Claude named the key, otherwise only when the key is still empty), so the
-  next form with the same question fills itself.
+Older rows may have kind ``captcha`` or ``email_code`` (from the removed
+server-side runner); they can still be resolved, and their values are never
+stored (only a hash).
 
 Resolution: CLI ``apply provide``, ``POST /api/apply/pending/{id}/provide``.
 """
@@ -33,10 +24,8 @@ import json
 import logging
 import os
 import secrets
-import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable
 
 from jobwright import config
 from jobwright.database import get_connection
@@ -196,7 +185,7 @@ class ProvideError(ValueError):
 
 
 def provide(pending_id: str, value: str, *, by: str = "cli", conn=None) -> dict:
-    """Resolve an open request. Codes are handed to the waiting run, never stored."""
+    """Resolve an open request. Codes and CAPTCHA results are never stored."""
     conn = conn or get_connection()
     pending_id = (pending_id or "").strip().lower()
     row = conn.execute("SELECT * FROM pending_inputs WHERE id = ?", (pending_id,)).fetchone()
@@ -221,10 +210,6 @@ def provide(pending_id: str, value: str, *, by: str = "cli", conn=None) -> dict:
                 f"That does not look like a verification code for request {pending_id} "
                 f"(got {len(value)} chars, max 64)"
             )
-        path = inbox_dir() / pending_id
-        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(value)
         stored = None
     elif kind == "captcha":
         stored = None
@@ -303,71 +288,6 @@ def answered_questions(conn=None, *, days: int = 30, limit: int = 50) -> list[di
     return [_public(dict(r)) for r in rows]
 
 
-def cancel(pending_id: str, conn=None) -> None:
-    conn = conn or get_connection()
-    conn.execute("UPDATE pending_inputs SET status = 'cancelled' WHERE id = ? AND status = 'open'", (pending_id,))
-    conn.commit()
-
-
-def wait_for(
-    pending_id: str,
-    *,
-    timeout_s: float | None = None,
-    poll_s: float = 2.0,
-    on_tick: Callable[[], None] | None = None,
-    conn=None,
-    sleep: Callable[[float], None] = time.sleep,
-) -> str | None:
-    """Block until the request is resolved; return the value (None = timed out).
-
-    ``on_tick`` runs every poll (the runner refreshes the live screenshot).
-    """
-    conn = conn or get_connection()
-    deadline = time.monotonic() + (timeout_s if timeout_s is not None else wait_minutes() * 60)
-    while True:
-        row = conn.execute("SELECT status, kind FROM pending_inputs WHERE id = ?", (pending_id,)).fetchone()
-        if row is None:
-            log.warning("Pending request %s disappeared while waiting", pending_id)
-            return None
-        if row["status"] == "resolved":
-            if row["kind"] == "email_code":
-                path = inbox_dir() / pending_id
-                try:
-                    value = path.read_text(encoding="utf-8").strip()
-                finally:
-                    try:
-                        path.unlink()
-                    except OSError as exc:
-                        log.warning(
-                            "Failed to delete consumed email_code file %s for pending %s (%s): %s",
-                            path,
-                            pending_id,
-                            type(exc).__name__,
-                            exc,
-                        )
-                return value
-            got = conn.execute("SELECT resolved_value FROM pending_inputs WHERE id = ?", (pending_id,)).fetchone()
-            return (got["resolved_value"] if got and got["resolved_value"] else "solved")
-        if row["status"] != "open":
-            log.info("Pending request %s (%s) ended with status %s while waiting", pending_id, row["kind"], row["status"])
-            return None
-        if time.monotonic() >= deadline:
-            conn.execute("UPDATE pending_inputs SET status = 'expired' WHERE id = ? AND status = 'open'",
-                         (pending_id,))
-            conn.commit()
-            log.warning("Pending request %s (%s) timed out waiting; marked expired", pending_id, row["kind"])
-            return None
-        if on_tick:
-            try:
-                on_tick()
-            except Exception as exc:  # noqa: BLE001 - a screenshot failure must not end the wait
-                log.debug("Pending %s tick failed (%s): %s", pending_id, type(exc).__name__, exc, exc_info=True)
-        sleep(poll_s)
-        # A fresh read each loop: provide() runs in another process.
-        if conn.in_transaction:
-            conn.commit()
-
-
 # ---------------------------------------------------------------------------
 # Messages
 # ---------------------------------------------------------------------------
@@ -377,36 +297,6 @@ def _dashboard_url() -> str:
     from jobwright.notify import DEFAULT_BASE_URL
 
     return os.environ.get("JOBWRIGHT_PUBLIC_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
-
-
-def pending_link(pending_id: str) -> str:
-    return f"{_dashboard_url()}/apply/pending/{pending_id}"
-
-
-def render_message(row: dict, *, title: str = "") -> str:
-    from jobwright.whatsapp import bold
-
-    company = row.get("company") or "the employer"
-    ref = row["id"]
-    minutes = wait_minutes()
-    if row["kind"] == "email_code":
-        return (
-            f"📩 Applying to {bold(company)}{f' ({title})' if title else ''}: they emailed you a verification code.\n"
-            f"Please paste the code from {company} here (just the code). Ref {ref}.\n"
-            f"I'll wait {minutes} minutes, then skip this one."
-        )
-    if row["kind"] == "captcha":
-        return (
-            f"🧩 The {bold(company)} application{f' ({title})' if title else ''} needs a quick human check (CAPTCHA).\n"
-            f"Finish this one: {pending_link(ref)}\n"
-            f"I'll keep it open {minutes} minutes. Ref {ref}."
-        )
-    return (
-        f"❓ To apply to {bold(title or 'this job')} at {bold(company)} I need your answer to:\n"
-        f"“{row['prompt']}”\n"
-        f"Reply with your answer (ref {ref}), or save it in Settings → Application answers. "
-        f"I skipped this job for now."
-    )
 
 
 def render_questions(rows: list[dict], *, title: str = "") -> str:
@@ -509,56 +399,3 @@ def notify_handoff(job: dict, notes: str, user_id: str | None) -> bool:
         )
         return False
     return True
-
-
-def notify(row: dict, user_id: str | None, *, title: str = "") -> bool:
-    """Post the request to the person's WhatsApp group (no-op in Hermes dry run)."""
-    from jobwright.notify import SendUncertain, send_via_hermes
-    from jobwright.users import get_user
-
-    user = get_user(user_id) if user_id else None
-    # (who, target): log lines name the role, never the number or group id.
-    targets: list[tuple[str, str]] = []
-    if user and user.whatsapp_target:
-        targets.append(("person", user.whatsapp_target))
-    if row["kind"] == "captcha":
-        # Only the operator can reach the Mac mini's browser window.
-        from jobwright.users import load_registry
-
-        ops = str(load_registry().get("ops_target") or os.environ.get("JOBWRIGHT_OPS_TARGET") or "").strip()
-        if ops and ops not in (t for _, t in targets):
-            targets.append(("ops", ops))
-    if not targets:
-        log.warning("No WhatsApp target for user %s; pending %s (%s) not posted", user_id, row["id"], row.get("kind"))
-        return False
-    text = render_message(row, title=title)
-    sent = False
-    for who, target in targets:
-        try:
-            send_via_hermes(text, target)
-            sent = True
-        except SendUncertain as exc:
-            log.warning(
-                "WhatsApp send uncertain for pending %s (%s) to %s chat (user %s): %s; treating as sent",
-                row["id"],
-                row.get("kind"),
-                who,
-                user_id,
-                exc,
-            )
-            sent = True
-        except Exception as exc:  # noqa: BLE001
-            log.warning(
-                "Posting pending %s (%s) to %s chat for user %s failed (%s): %s",
-                row["id"],
-                row.get("kind"),
-                who,
-                user_id,
-                type(exc).__name__,
-                exc,
-            )
-    if sent:
-        conn = get_connection()
-        conn.execute("UPDATE pending_inputs SET notified_at = ? WHERE id = ?", (_iso(_now()), row["id"]))
-        conn.commit()
-    return sent

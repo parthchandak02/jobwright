@@ -1,8 +1,6 @@
 """jobwright configuration: paths, platform detection, user data."""
 
 import os
-import platform
-import shutil
 import stat
 import sys
 import types
@@ -44,8 +42,6 @@ _PATH_FIELDS = (
     "COVER_LETTER_DIR",
     "LOG_DIR",
     "NETWORK_DIR",
-    "CHROME_WORKER_DIR",
-    "APPLY_WORKER_DIR",
 )
 
 
@@ -74,8 +70,6 @@ class _PathState:
         self.COVER_LETTER_DIR = app_dir / "cover_letters"
         self.LOG_DIR = app_dir / "logs"
         self.NETWORK_DIR = app_dir / "network"
-        self.CHROME_WORKER_DIR = app_dir / "chrome-workers"
-        self.APPLY_WORKER_DIR = app_dir / "apply-workers"
         self.refresh_resume_paths()
 
     def refresh_resume_paths(self) -> None:
@@ -271,51 +265,6 @@ def get_active_user_id() -> str | None:
     return _state().ACTIVE_USER_ID
 
 
-def get_chrome_path() -> str:
-    """Auto-detect Chrome/Chromium executable path, cross-platform.
-
-    Override with CHROME_PATH environment variable.
-    """
-    env_path = os.environ.get("CHROME_PATH")
-    if env_path and Path(env_path).exists():
-        return env_path
-
-    system = platform.system()
-
-    if system == "Windows":
-        candidates = [
-            Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe",
-            Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
-            Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
-        ]
-    elif system == "Darwin":
-        candidates = [
-            Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-            Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
-        ]
-    else:  # Linux
-        candidates = []
-        for name in ("google-chrome", "google-chrome-stable", "chromium-browser", "chromium"):
-            found = shutil.which(name)
-            if found:
-                candidates.append(Path(found))
-
-    for c in candidates:
-        if c and c.exists():
-            return str(c)
-
-    # Fall back to PATH search
-    for name in ("google-chrome", "google-chrome-stable", "chromium-browser", "chromium", "chrome"):
-        found = shutil.which(name)
-        if found:
-            return found
-
-    raise FileNotFoundError(
-        "Chrome/Chromium not found. Install Chrome or set CHROME_PATH environment variable."
-    )
-
-
-
 def secure_dir(path: Path) -> None:
     """Keep a profile directory private without breaking a shared-group layout.
 
@@ -335,7 +284,7 @@ def ensure_dirs():
     for d in [
         s.APP_DIR, s.RESUME_DIR, s.COVER_LETTER_INPUT_DIR, s.COVER_LETTER_EXAMPLES_DIR,
         s.TAILORED_DIR, s.COVER_LETTER_DIR, s.LOG_DIR, s.NETWORK_DIR,
-        s.CHROME_WORKER_DIR, s.APPLY_WORKER_DIR, s.REFERENCES_DIR, s.REFERENCES_INBOX_DIR,
+        s.REFERENCES_DIR, s.REFERENCES_INBOX_DIR,
     ]:
         d.mkdir(parents=True, exist_ok=True)
     secure_dir(s.APP_DIR)
@@ -381,31 +330,6 @@ def write_private_text(path: Path, content: str) -> None:
         path.chmod(0o600)
     except OSError:
         pass
-
-
-def get_agent_provider() -> str:
-    """Return configured stage-6 agent provider name.
-
-    ``anthropic`` (default) is the safe tool-driven agent in apply/agent.py.
-    ``cursor-sdk`` / ``cursor-cli`` / ``claude`` are legacy and dry-run only.
-    """
-    load_env()
-    return os.environ.get("AGENT_PROVIDER", "anthropic").lower()
-
-
-def has_apply_agent() -> bool:
-    """Check if stage-6 agent backend is available."""
-    load_env()
-    provider = get_agent_provider()
-    if provider == "anthropic":
-        return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
-    if provider == "cursor-sdk":
-        return bool(os.environ.get("CURSOR_API_KEY"))
-    if provider == "cursor-cli":
-        return shutil.which("agent") is not None
-    if provider == "claude":
-        return shutil.which("claude") is not None
-    return False
 
 
 def load_profile() -> dict:
@@ -718,13 +642,11 @@ def load_env():
 TIER_LABELS = {
     1: "Discovery",
     2: "AI Scoring & Tailoring",
-    3: "Full Auto-Apply (Cursor/Hermes)",
 }
 
 TIER_COMMANDS: dict[int, list[str]] = {
     1: ["init", "run discover", "run enrich", "status", "dashboard"],
     2: ["run score", "run tailor", "run cover", "run pdf", "run"],
-    3: ["apply"],
 }
 
 
@@ -737,31 +659,16 @@ def get_tier() -> int:
 
     Tier 1 (Discovery):            Python + pip
     Tier 2 (AI Scoring & Tailoring): + LLM API key
-    Tier 3 (Full Auto-Apply):       + Agent provider (Cursor SDK/CLI or Claude) + Chrome
     """
     load_env()
-
-    has_llm = any(os.environ.get(k) for k in _LLM_KEY_ENVS)
-    if not has_llm:
-        return 1
-
-    try:
-        get_chrome_path()
-        has_chrome = True
-    except FileNotFoundError:
-        has_chrome = False
-
-    if has_apply_agent() and has_chrome:
-        return 3
-
-    return 2
+    return 2 if any(os.environ.get(k) for k in _LLM_KEY_ENVS) else 1
 
 
 def check_tier(required: int, feature: str) -> None:
     """Raise SystemExit with a clear message if the current tier is too low.
 
     Args:
-        required: Minimum tier needed (1, 2, or 3).
+        required: Minimum tier needed (1 or 2).
         feature: Human-readable description of the feature being gated.
     """
     current = get_tier()
@@ -774,24 +681,6 @@ def check_tier(required: int, feature: str) -> None:
     missing: list[str] = []
     if required >= 2 and not any(os.environ.get(k) for k in _LLM_KEY_ENVS):
         missing.append("LLM API key — run [bold]jobwright init[/bold] or set FIREWORKS_API_KEY")
-    if required >= 3:
-        provider = get_agent_provider()
-        if not has_apply_agent():
-            if provider == "anthropic":
-                missing.append("ANTHROPIC_API_KEY — set in the repo .env")
-            elif provider == "cursor-sdk":
-                missing.append("CURSOR_API_KEY — set in the repo .env (Cursor Dashboard → Integrations)")
-            elif provider == "cursor-cli":
-                missing.append("Cursor Agent CLI — install: curl https://cursor.com/install -fsSL | bash")
-            else:
-                missing.append("Claude Code CLI — install from [bold]https://claude.ai/code[/bold]")
-        try:
-            get_chrome_path()
-        except FileNotFoundError:
-            missing.append("Chrome/Chromium — install or set CHROME_PATH")
-        if not shutil.which("npx"):
-            missing.append("Node.js (npx) — needed for Playwright MCP")
-
     _console.print(
         f"\n[red]'{feature}' requires {TIER_LABELS.get(required, f'Tier {required}')} (Tier {required}).[/red]\n"
         f"Current tier: {TIER_LABELS.get(current, f'Tier {current}')} (Tier {current})."

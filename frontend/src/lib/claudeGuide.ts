@@ -12,15 +12,14 @@ export const GUIDE_ORDER: GuideStepId[] = ['connect', 'answers', 'chrome', 'dail
 
 /**
  * Which steps are done. Connect and answers come from the server; Chrome and the daily task can't be
- * seen from here, so the person ticks them (kept in localStorage). When jobwright's own server
- * applies for the profile, the daily Claude task isn't needed.
+ * seen from here, so the person ticks them (kept in localStorage).
  */
-export function guideSteps(data: Pick<ConnectorStatus, 'clients' | 'missing_answers' | 'apply_via'>, flags: GuideFlags): GuideStep[] {
+export function guideSteps(data: Pick<ConnectorStatus, 'clients' | 'missing_answers'>, flags: GuideFlags): GuideStep[] {
   const done: Record<GuideStepId, boolean> = {
     connect: data.clients.length > 0,
     answers: (data.missing_answers ?? 0) === 0,
     chrome: flags.chrome,
-    daily: flags.daily || data.apply_via === 'server',
+    daily: flags.daily,
   }
   return GUIDE_ORDER.map((id) => ({ id, done: done[id] }))
 }

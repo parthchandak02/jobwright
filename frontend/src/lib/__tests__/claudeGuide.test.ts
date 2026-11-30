@@ -23,31 +23,26 @@ const none = { chrome: false, daily: false }
 
 describe('guideSteps', () => {
   it('starts at connect when nothing is done', () => {
-    const steps = guideSteps({ clients: [], missing_answers: 4, apply_via: 'connector' }, none)
+    const steps = guideSteps({ clients: [], missing_answers: 4 }, none)
     expect(steps.map((s) => s.done)).toEqual([false, false, false, false])
     expect(currentStep(steps)).toBe('connect')
   })
 
   it('moves to answers once a Claude is connected', () => {
-    const steps = guideSteps({ clients: [client], missing_answers: 2, apply_via: 'connector' }, none)
+    const steps = guideSteps({ clients: [client], missing_answers: 2 }, none)
     expect(currentStep(steps)).toBe('answers')
   })
 
   it('uses the ticked flags for the steps it cannot see', () => {
-    const steps = guideSteps({ clients: [client], missing_answers: 0, apply_via: 'connector' }, { chrome: true, daily: false })
+    const steps = guideSteps({ clients: [client], missing_answers: 0 }, { chrome: true, daily: false })
     expect(currentStep(steps)).toBe('daily')
-    expect(currentStep(guideSteps({ clients: [client], missing_answers: 0, apply_via: 'connector' }, { chrome: true, daily: true }))).toBeNull()
+    expect(currentStep(guideSteps({ clients: [client], missing_answers: 0 }, { chrome: true, daily: true }))).toBeNull()
   })
 
   it('lets a later step be done before an earlier one', () => {
-    const steps = guideSteps({ clients: [], missing_answers: 0, apply_via: 'connector' }, { chrome: true, daily: false })
+    const steps = guideSteps({ clients: [], missing_answers: 0 }, { chrome: true, daily: false })
     expect(steps.map((s) => s.done)).toEqual([false, true, true, false])
     expect(currentStep(steps)).toBe('connect')
-  })
-
-  it('needs no daily task when jobwright’s server applies', () => {
-    const steps = guideSteps({ clients: [client], missing_answers: 0, apply_via: 'server' }, { chrome: true, daily: false })
-    expect(currentStep(steps)).toBeNull()
   })
 })
 

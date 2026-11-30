@@ -36,7 +36,7 @@ Or via Python: `jobwright users list`.
 | `bug: ...`, `this is broken` | Operator guide -> Continuous improvement (reproduce first; do not guess) |
 | `help jobs` | Summarize Daily Brief + one daily notify + dashboard + find-only vs apply |
 | `turn off apply` | `jobwright users set $USER_ID --no-apply` (confirm first) |
-| `skip 2`, `skip all` (after an "Applying for you today" message) | `jobwright --user $USER_ID apply veto --number 2 --by whatsapp` / `apply veto all --by whatsapp`; reply with what it printed ("Too late" = it already ran). See [auto-apply.md](auto-apply.md) |
+| `skip 2`, `skip all` (after a "Picked for your Claude today" message) | `jobwright --user $USER_ID apply veto --number 2 --by whatsapp` / `apply veto all --by whatsapp`; reply with what it printed ("Too late" = it already ran). See [auto-apply.md](auto-apply.md) |
 | a pasted code (after "please paste the code from <company>", ref XXXXXXXX) | `jobwright --user $USER_ID apply provide <ref> <code>`; never echo the code back |
 | an answer (after "I need your answer to ...", ref XXXXXXXX) | `jobwright --user $USER_ID apply provide <ref> "<answer>"` |
 | `network`, `connections` (text only) | `jobwright --user $USER_ID network` -> paste digest |
@@ -108,7 +108,7 @@ Optional: suggest `find jobs now` so the next Daily Brief uses the new resume/co
 
 ## Apply safety
 
-Live apply is not driven over WhatsApp. It runs only from the dashboard apply button (confirm gate) or an explicit `jobwright --user $USER_ID apply --live`, and only when `jobwright users show $USER_ID` reports `apply_enabled: true`. Never run apply from cron, and never auto-apply LinkedIn jobs (blocked in code).
+Applications are not sent over WhatsApp. Only the person's own Claude applies, through the jobwright connector (docs/agents/claude-connector.md). Never auto-apply LinkedIn jobs (blocked in code).
 
 ## Onboarding a new WhatsApp user
 

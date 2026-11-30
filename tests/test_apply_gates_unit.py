@@ -2,14 +2,13 @@
 
 Locks down score preference, already-applied checks, employer-cap counting of
 hand-marked applications, material file stems, answer-bank fact rules that
-keep place-specific / invalid writes out of the shared bank, and open-question
-callback logging when the model fails mid-form. No browser, no MCP.
+keep place-specific / invalid writes out of the shared bank, and the connector
+settings API. No browser, no MCP.
 """
 
 from __future__ import annotations
 
 import json
-import logging
 from datetime import datetime, timezone
 
 import pytest
@@ -18,7 +17,6 @@ from jobwright import config
 from jobwright import users as users_mod
 from jobwright.apply import answers as answers_mod
 from jobwright.apply import safety
-from jobwright.apply.runner import make_open_answer
 from jobwright.database import close_connection, get_connection, init_db, job_id_for_url
 from jobwright.job_identity import material_prefix, resolve_company
 
@@ -26,7 +24,6 @@ from jobwright.job_identity import material_prefix, resolve_company
 @pytest.fixture
 def env():
     users_mod.add_user("alex", name="Alex Rivera", apply_enabled=True)
-    users_mod.update_user("alex", apply_via="server")
     data = config.set_active_user("alex")
     close_connection()
     init_db()
@@ -148,9 +145,9 @@ def test_maybe_auto_pause_is_a_no_op_when_already_paused_or_under_limit(env):
 
 
 def test_check_profile_unknown_user_and_paused_reason(env):
-    assert "unknown profile" in safety.check_profile("nobody", live=True).reasons
+    assert "unknown profile" in safety.check_profile("nobody").reasons
     users_mod.update_user("alex", apply_paused=True, apply_paused_reason="2 failures")
-    assert any("2 failures" in r for r in safety.check_profile("alex", live=True).reasons)
+    assert any("2 failures" in r for r in safety.check_profile("alex").reasons)
 
 
 def test_resolve_company_never_returns_a_job_board_name():
@@ -209,43 +206,6 @@ def test_seed_from_profile_moves_legacy_contact_answers(env):
     assert json.loads(path.read_text())["personal"]["city"] == "Berkeley"
 
 
-def test_make_open_answer_logs_question_and_job_on_failure(caplog):
-    """A model/API failure still returns ''; the warning names question, job, and error type."""
-
-    class Boom:
-        def answer_open_question(self, question, job, resume_text, cover_text=""):
-            raise RuntimeError("provider down")
-
-    answer = make_open_answer(Boom(), "resume text")
-    job = {
-        "url": "https://jobs.example.com/j/1",
-        "title": "Analyst",
-        "company": "Example Co",
-    }
-    with caplog.at_level(logging.WARNING, logger="jobwright.apply.runner"):
-        assert answer("How many years of Python experience?", job) == ""
-    text = caplog.text
-    assert "How many years of Python experience?" in text
-    assert "https://jobs.example.com/j/1" in text
-    assert "Analyst" in text
-    assert "Example Co" in text
-    assert "RuntimeError" in text
-    assert "provider down" in text
-
-
-def test_make_open_answer_success_and_attestation_skip():
-    class Ok:
-        def answer_open_question(self, question, job, resume_text, cover_text=""):
-            return f"ans:{question}:{resume_text[:4]}"
-
-    answer = make_open_answer(Ok(), "long resume")
-    job = {"url": "https://jobs.example.com/j/2", "title": "Eng", "company": "Acme"}
-    assert answer("Favorite stack?", job) == "ans:Favorite stack?:long"
-    # Attestations must stay empty so the filler records a Need, never a guessed answer.
-    assert answer("Are you authorized to work in the US?", job) == ""
-    assert make_open_answer(None, "resume")("Anything?", job) == ""
-
-
 def test_connector_settings_and_revoke_api(env, monkeypatch):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
@@ -264,32 +224,25 @@ def test_connector_settings_and_revoke_api(env, monkeypatch):
         state = client.get("/api/connector")
         assert state.status_code == 200
         sbody = state.json()
-        assert sbody["apply_via"] == "server"
+        assert sbody["apply_via"] == "connector"
         assert sbody["apply_enabled"] is True
         assert sbody["missing_answers"] > 0
 
         assert client.put("/api/connector/settings", json={}).status_code == 400
-        res = client.put("/api/connector/settings", json={"apply_via": "connector", "apply_enabled": False})
+        res = client.put("/api/connector/settings", json={"apply_via": "off", "apply_enabled": False})
         assert res.status_code == 200
-        assert res.json()["apply_via"] == "connector"
+        assert res.json()["apply_via"] == "off"
         assert res.json()["apply_enabled"] is False
-
-        # Non-admin user cannot hand applications to the server runner.
-        monkeypatch.setattr(
-            "jobwright.web.routers.connector.get_identity",
-            lambda _req: type("Ident", (), {"is_admin": False, "email": "user1@example.com"})(),
-        )
-        assert client.put("/api/connector/settings", json={"apply_via": "server"}).status_code == 403
+        # The server runner is gone: "server" is no longer a choice.
+        assert client.put("/api/connector/settings", json={"apply_via": "server"}).status_code == 422
 
         assert client.delete("/api/connector/clients/jwg_missing").status_code == 404
         monkeypatch.setattr(store, "revoke_grant", lambda gid, user_id, reason: gid == "jwg_ok" and user_id == "alex")
         assert client.delete("/api/connector/clients/jwg_ok").status_code == 200
 
 
-def test_auto_render_picks_connector_and_due_missing_job_and_exception(env, monkeypatch):
-    from datetime import timedelta
-
-    from jobwright.apply import auto, evidence
+def test_auto_render_picks_connector(env, monkeypatch):
+    from jobwright.apply import auto
 
     sent: list[tuple[str, str]] = []
     monkeypatch.setattr("jobwright.notify.send_via_hermes", lambda text, target: sent.append((target, text)))
@@ -310,47 +263,3 @@ def test_auto_render_picks_connector_and_due_missing_job_and_exception(env, monk
     picked = auto.pick("alex", now=now, conn=conn)
     assert len(picked["picks"]) == 2
     assert "Picked for your Claude today" in sent[-1][1]
-
-    # Switch back to server runner for due(); delete the first job from board and make the second raise.
-    users_mod.update_user("alex", apply_via="server")
-    conn.execute("DELETE FROM jobs WHERE url = 'https://jobs.example.com/auto/1'")
-    conn.commit()
-
-    def _boom(_job, **_kw):
-        raise RuntimeError("browser crashed")
-
-    done = auto.due("alex", now=now + timedelta(hours=4), apply_fn=_boom, report=True, conn=conn)
-    assert len(done) == 2
-    by_num = {p["number"]: p for p in done}
-    assert by_num[1]["status"] == "skipped" and by_num[1]["note"] == "job no longer on the board"
-    assert by_num[2]["status"] == "failed" and by_num[2]["outcome"] == "error"
-    assert "browser crashed" in (by_num[2]["note"] or "")
-    report_msg = sent[-1][1]
-    assert "job no longer on the board" in report_msg
-    assert "browser crashed" in report_msg
-
-    # Verify send_report posts text and screenshot media for applied submissions, and render_report formats needs.
-    sid = evidence.start_submission(
-        {"url": "https://jobs.example.com/auto/2", "company": "Beta", "title": "Analyst"},
-        rid := evidence.new_run_id(),
-        ats="greenhouse",
-        provider="test",
-        model=None,
-        dry_run=False,
-    )
-    (evidence.run_dir(rid) / "confirmation.png").write_bytes(b"\x89PNG fake")
-    evidence.finish_submission(
-        sid,
-        outcome="applied",
-        fields=[],
-        needs=[],
-        screenshots={"confirmation": "confirmation.png"},
-        transcript_path=None,
-    )
-    assert auto.send_report(
-        "alex",
-        [{"number": 1, "title": "Analyst", "company": "Beta", "outcome": "applied", "submission_id": sid}],
-        conn=conn,
-    )
-    assert f"/apply/submissions/{sid}" in sent[-2][1]
-    assert "MEDIA:" in sent[-1][1] and "confirmation.png" in sent[-1][1]

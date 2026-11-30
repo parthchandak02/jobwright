@@ -50,7 +50,19 @@ def job_connections(url: str) -> dict:
         "csv_contacts": csv_contacts,
         "web_contacts": web_contacts,
         "manual_contacts": get_manual_contacts(url),
+        "warm_intro": _warm_intro(url),
     }
+
+
+def _warm_intro(url: str) -> dict | None:
+    """Best ranked 1st-degree contact with a message draft; None without connections.csv."""
+    from jobwright.database import get_connection
+    from jobwright.network.warm import warm_intro
+
+    row = get_connection().execute(
+        "SELECT title, company, contact_messaged_at FROM jobs WHERE url = ?", (url,)
+    ).fetchone()
+    return warm_intro(url, dict(row)) if row else None
 
 
 @router.get("/connections/search")

@@ -49,7 +49,6 @@ export const PAGES: PageHit[] = [
   { to: '/', label: 'All jobs', keywords: 'board home table list' },
   ...STAGE_PAGES,
   { to: '/review', label: 'Quick review', keywords: 'swipe new triage' },
-  { to: '/quality', label: 'Match quality', keywords: 'scores accuracy calibration' },
   { to: '/admin', label: 'Admin', keywords: 'profiles people users', adminOnly: true },
   { to: '/profile?tab=search', label: 'Search', group: 'Settings', keywords: 'queries titles locations sites' },
   { to: '/profile?tab=rules', label: 'Match rules', group: 'Settings', keywords: 'dealbreakers criteria fit' },

@@ -26,14 +26,12 @@ import { PageSkeleton } from '@/components/PageSkeleton'
 import { PhoneTabBar } from '@/components/PhoneTabBar'
 import { StageTabs } from '@/components/StageTabs'
 import { StatusBanner } from '@/components/StatusBanner'
-import { CalibrationBanner } from '@/components/CalibrationBanner'
 import { SearchPausedBanner } from '@/components/SearchPausedBanner'
 import { ClaudeSetupBanner } from '@/components/ClaudeSetupBanner'
 import { WhatsNewAutoApply } from '@/components/WhatsNewAutoApply'
 import { ViewModeTabs, type ViewMode } from '@/components/ViewModeTabs'
 
 const ProfilePage = lazy(() => import('@/components/ProfilePage').then((m) => ({ default: m.ProfilePage })))
-const QualityPage = lazy(() => import('@/pages/QualityPage').then((m) => ({ default: m.QualityPage })))
 const AdminPage = lazy(() => import('@/pages/AdminPage').then((m) => ({ default: m.AdminPage })))
 const ReviewPage = lazy(() => import('@/pages/ReviewPage').then((m) => ({ default: m.ReviewPage })))
 const ApplyPendingPage = lazy(() => import('@/pages/ApplyPendingPage').then((m) => ({ default: m.ApplyPendingPage })))
@@ -72,11 +70,10 @@ function initialView(): ViewMode {
   return window.matchMedia('(max-width: 767px)').matches ? 'table' : 'board'
 }
 
-type Page = 'board' | 'profile' | 'quality' | 'admin' | 'review' | 'apply-pending' | 'apply-evidence'
+type Page = 'board' | 'profile' | 'admin' | 'review' | 'apply-pending' | 'apply-evidence'
 
 function pageFor(pathname: string): Page {
   if (pathname.startsWith('/profile')) return 'profile'
-  if (pathname.startsWith('/quality')) return 'quality'
   if (pathname.startsWith('/admin')) return 'admin'
   if (pathname.startsWith('/review')) return 'review'
   if (pathname.startsWith('/apply/pending/')) return 'apply-pending'
@@ -167,7 +164,6 @@ export default function App() {
   const search = useDeferredValue(searchQuery.trim().toLowerCase())
 
   const allJobs = useMemo(() => (board ? board.stages.flatMap((s) => board.columns[s] || []) : []), [board])
-  const ratedOnBoard = useMemo(() => allJobs.filter((j) => j.user_fit_score != null).length, [allJobs])
   // The newest WhatsApp send, however old: the link from WhatsApp always shows that list (an old
   // one is titled with its date), never every job. The toggle is offered only for recent lists.
   const newestList = useMemo(() => latestList(allJobs), [allJobs])
@@ -350,10 +346,6 @@ export default function App() {
             <Suspense fallback={<PageSkeleton />}>
               <ProfilePage profile={profile} onBack={() => navigate('/')} onProfileChanged={refreshProfile} />
             </Suspense>
-          ) : page === 'quality' ? (
-            <Suspense fallback={<PageSkeleton />}>
-              <QualityPage />
-            </Suspense>
           ) : page === 'admin' ? (
             <Suspense fallback={<PageSkeleton />}>
               <AdminPage onActiveProfileChanged={refreshProfile} />
@@ -408,7 +400,6 @@ export default function App() {
                 )}
               >
                 <SearchPausedBanner profile={profile} onResumed={() => void refresh({ board: false, profile: true })} />
-                {board && allJobs.length > 0 ? <CalibrationBanner refreshKey={ratedOnBoard} /> : null}
                 {board ? <ClaudeSetupBanner /> : null}
                 {board ? <WhatsNewAutoApply /> : null}
                 {worthOnly ? (

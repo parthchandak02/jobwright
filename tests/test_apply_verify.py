@@ -1,18 +1,16 @@
 """The page, not the agent's claim, decides whether an application was received.
 
 ``verify_confirmation`` is what marks a job Applied (high or medium only).
-The server runner reads a live page through ``verify_page``; the Claude
-connector reports a URL and text into the same function. These tests pin
-that decision table.
+The Claude connector reports the confirmation URL and text into it. These
+tests pin that decision table.
 """
 
 from __future__ import annotations
 
-import logging
 
 import pytest
 
-from jobwright.apply.verify import SUCCESS_SELECTORS, Verification, verify_confirmation, verify_page
+from jobwright.apply.verify import Verification, verify_confirmation
 
 # url, text, success element, form still present, url before, verified, confidence, evidence fragment
 _DECISIONS = [
@@ -227,132 +225,3 @@ def test_open_form_blocks_text_that_passes_once_the_form_is_gone():
     assert still_open.verified is False and still_open.confidence == "low"
     assert "form is still shown" in still_open.evidence
     assert gone.verified is True and gone.confidence == "medium"
-
-
-class _Locator:
-    def __init__(self, count: int = 0, exc: Exception | None = None):
-        self._count = count
-        self._exc = exc
-
-    def count(self) -> int:
-        if self._exc is not None:
-            raise self._exc
-        return self._count
-
-
-class _Page:
-    """The slice of a Playwright page that verify_page actually reads."""
-
-    def __init__(self, url: str, text: str, *, counts: dict[str, int] | None = None,
-                 errors: set[str] | None = None, fail: str | None = None):
-        self.url = url
-        self._text = text
-        self._counts = counts or {}
-        self._errors = errors or set()
-        self._fail = fail
-
-    def wait_for_load_state(self, _state: str, timeout: int = 0) -> None:
-        if self._fail == "wait":
-            raise TimeoutError("slow page")
-
-    def inner_text(self, _selector: str, timeout: int = 0) -> str:
-        if self._fail == "text":
-            raise RuntimeError("body detached")
-        return self._text
-
-    def locator(self, selector: str) -> _Locator:
-        if self._fail == "locator":
-            raise RuntimeError("selector engine down")
-        if selector in self._errors:
-            return _Locator(exc=RuntimeError(selector))
-        return _Locator(self._counts.get(selector, 0))
-
-
-_SUBMIT = "button[type=submit], input[type=submit]"
-
-
-def test_verify_page_reads_confirmation_text_when_the_form_is_gone():
-    page = _Page("https://jobs.example.com/apply", "We've received your application.")
-    found = verify_page(page)
-    assert found.verified is True and found.confidence == "medium"
-
-
-def test_verify_page_rejects_confirmation_text_while_the_form_is_still_there():
-    page = _Page(
-        "https://jobs.example.com/apply",
-        "Thank you for applying",
-        counts={"form": 1, _SUBMIT: 1},
-    )
-    found = verify_page(page)
-    assert found.verified is False and found.confidence == "low"
-    assert "form is still shown" in found.evidence
-
-
-def test_verify_page_treats_a_success_element_plus_text_as_high():
-    page = _Page(
-        "https://jobs.example.com/apply",
-        "Your application has been received",
-        counts={SUCCESS_SELECTORS[0]: 1, "form": 1, _SUBMIT: 1},
-    )
-    found = verify_page(page)
-    assert found.verified is True and found.confidence == "high"
-    assert "success element" in found.evidence
-
-
-def test_verify_page_skips_a_broken_success_selector_and_uses_the_next():
-    page = _Page(
-        "https://jobs.example.com/apply",
-        "Your application has been received",
-        counts={SUCCESS_SELECTORS[1]: 1},
-        errors={SUCCESS_SELECTORS[0]},
-    )
-    found = verify_page(page)
-    assert found.verified is True and found.confidence == "high"
-
-
-def test_verify_page_trusts_a_confirmation_url_with_an_empty_body():
-    page = _Page("https://jobs.lever.co/example/thanks", "")
-    found = verify_page(page)
-    assert found.verified is True and found.confidence == "high"
-    assert "jobs.lever.co/example/thanks" in found.evidence
-
-
-def test_verify_page_custom_submit_selector_is_what_counts_as_the_form():
-    text = "Thank you for applying"
-    url = "https://jobs.example.com/apply"
-    custom_present = _Page(url, text, counts={"form": 1, "button.apply": 1, _SUBMIT: 0})
-    custom_absent = _Page(url, text, counts={"form": 1, _SUBMIT: 1})
-    blocked = verify_page(custom_present, submit_selector="button.apply")
-    ignored_default = verify_page(custom_absent, submit_selector="button.apply")
-    assert blocked.verified is False and blocked.confidence == "low"
-    assert ignored_default.verified is True and ignored_default.confidence == "medium"
-
-
-def test_verify_page_reports_a_navigation_with_no_confirmation():
-    page = _Page("https://jobs.example.com/next", "Still working")
-    found = verify_page(page, url_before="https://jobs.example.com/apply")
-    assert found.verified is False and found.confidence == "low"
-    assert "without confirmation text" in found.evidence
-
-
-def test_verify_page_survives_a_page_that_throws(caplog):
-    slow = verify_page(_Page("https://jobs.example.com/apply", "We've received your application.", fail="wait"))
-    assert slow.verified is True and slow.confidence == "medium"
-
-    with caplog.at_level(logging.WARNING, logger="jobwright.apply.verify"):
-        unreadable = verify_page(_Page("https://jobs.example.com/apply", "Thank you for applying", fail="text"))
-    assert unreadable.verified is False and unreadable.confidence == "none"
-    assert unreadable.evidence == "could not read the page: RuntimeError: body detached"
-    assert "could not read the page at https://jobs.example.com/apply" in caplog.text
-    assert "RuntimeError: body detached" in caplog.text
-
-    # A confirmation URL still counts when the body cannot be read. The decision stays high.
-    caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="jobwright.apply.verify"):
-        trusted = verify_page(_Page("https://jobs.lever.co/example/thanks", "Thank you for applying", fail="text"))
-    assert trusted.verified is True and trusted.confidence == "high"
-    assert "jobs.lever.co/example/thanks" in trusted.evidence
-    assert "could not read the page" in caplog.text
-
-    blind = verify_page(_Page("https://jobs.example.com/apply", "We've received your application.", fail="locator"))
-    assert blind.verified is True and blind.confidence == "medium"

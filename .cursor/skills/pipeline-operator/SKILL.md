@@ -32,7 +32,6 @@ Hermes and Cursor agents running **jobwright ops** (not generic coding). Read [A
 
 - Auto-apply from cron
 - LinkedIn apply
-- `jobwright apply --live` from cron (apply only from the dashboard or an explicit manual command)
 - Commit `.env`, `users/`, secrets
 
 ## Quick commands
@@ -48,4 +47,4 @@ bash scripts/validate_pipeline.sh
 pytest tests/ -v && ruff check src/
 ```
 
-Live apply path: see hermes-operator-guide **Live apply** section. Apply runs only from the dashboard apply button (confirm gate) or an explicit `jobwright apply --live`, and only when `apply_enabled` is true.
+Applying: only the person's own Claude applies, through the jobwright connector (docs/agents/claude-connector.md). jobwright never submits an application itself.

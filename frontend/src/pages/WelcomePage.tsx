@@ -215,7 +215,7 @@ export function WelcomePage() {
     setBusy(true)
     try {
       await startRun([])
-      navigate('/welcome/rate')
+      await toBoard()
     } catch (e) {
       toast.error(errorMessage(e))
       await toBoard()

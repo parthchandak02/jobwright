@@ -38,35 +38,6 @@ export function toTimeValue(hour: number | null, minute: number | null): string 
   return `${String(hour).padStart(2, '0')}:${String(minute ?? 0).padStart(2, '0')}`
 }
 
-const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 })
-
-export function fmtTokens(n: number): string {
-  return compact.format(n)
-}
-
-export function fmtUsd(v: number | null | undefined): string {
-  if (v == null) return '—'
-  if (v > 0 && v < 0.01) return '<$0.01'
-  return `$${v.toFixed(2)}`
-}
-
-/** AI usage in plain words: cost when priced, otherwise the token count. */
-export function fmtUsage(cost: AdminOverviewUser['cost_30d'] | null | undefined): string {
-  if (!cost) return '—'
-  if (cost.cost_usd != null) return fmtUsd(cost.cost_usd)
-  return cost.tokens ? `${compact.format(cost.tokens)} tokens` : 'None'
-}
-
-export function usageTitle(cost: AdminOverviewUser['cost_30d'] | null | undefined): string | undefined {
-  if (!cost?.tokens) return undefined
-  const priced = cost.cost_usd != null ? ` (about ${fmtUsd(cost.cost_usd)})` : ''
-  return `${cost.tokens.toLocaleString()} tokens in the last 30 days${priced}`
-}
-
-export function fmtTopN(n: number): string {
-  return n ? `Top ${n}` : 'All'
-}
-
 function dayLabel(d: Date): string {
   const today = new Date()
   const yesterday = new Date()

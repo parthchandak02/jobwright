@@ -253,22 +253,19 @@ def test_manual_job_accepts_http_url(api_client):
     assert res.status_code == 200, res.text
 
 
-# --- M1: eval / rescore are admin-only --------------------------------------
+# --- M1: no dashboard route starts an eval / rescore (they spend LLM calls; CLI and cron only) ---
 
 
 @pytest.mark.parametrize("path", ["/api/quality/eval", "/api/quality/rescore"])
-def test_quality_runs_are_admin_only(api_env, monkeypatch, path):
+def test_no_dashboard_eval_or_rescore(api_env, monkeypatch, path):
     client, h, _ = api_env
     spawned = []
     monkeypatch.setattr("jobwright.web.routers.runs.spawn_logged_run",
                         lambda **kw: spawned.append(kw) or {"run_id": "r1"})
     uid = _onboard(client, h, "eve@example.com", "Eve")
     client.cookies.set("jobwright_user", uid)
-    assert client.post(path, headers=h("eve@example.com")).status_code == 403
+    assert client.post(path, headers=h("boss@example.com")).status_code in (404, 405)
     assert spawned == []
-    res = client.post(path, headers=h("boss@example.com"))
-    assert res.status_code == 200, res.text
-    assert spawned and spawned[0]["user_id"] == uid
 
 
 # --- M2 / L4: bulk Undo restores exactly what the bulk action changed --------

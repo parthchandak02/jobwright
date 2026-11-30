@@ -126,3 +126,120 @@ def format_followups(items: list[dict], base_url: str) -> str:
         lines.append(f"\U0001f3e2 {job['company']}  \u00b7  applied {days} day{'s' if days != 1 else ''} ago")
         lines.append(f"\U0001f517 {base_url}/jobs/{job['job_id']}")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Outcome check-ins: "Heard back from <Company>?" 7 and 14 days after applying
+# ---------------------------------------------------------------------------
+#
+# A job in Applied with no outcome and no recorded reply is asked about 7 days
+# after ``applied_at``, then again every 7 days while the person has not
+# answered in the last 7 days (so 7, 14, 21). An application older than
+# CHECKIN_LAST_DAY is asked once (old ones from before check-ins existed),
+# never again after that. From CHECKIN_GHOST_DAYS the job page also offers
+# "No response" (closes as ghosted). The WhatsApp line links to
+# /jobs/<id>?checkin=1, where the answer is recorded (record_checkin).
+
+CHECKIN_FIRST_DAYS = 7
+CHECKIN_EVERY_DAYS = 7
+CHECKIN_GHOST_DAYS = 21
+CHECKIN_LAST_DAY = 28
+MAX_CHECKINS = 3
+CHECKIN_ANSWERS = ("interview", "rejected", "nothing_yet", "no_response")
+
+
+def checkin_state(job: dict, now: datetime | None = None) -> dict:
+    """Check-in fields for one job (the drawer prompt and the WhatsApp line)."""
+    empty = {"checkin_open": False, "checkin_due": False, "checkin_offer_no_response": False}
+    if (job.get("funnel_stage") or "backlog") != "applied" or job.get("outcome") or job.get("first_response_at"):
+        return empty
+    applied = _parse(job.get("applied_at"))
+    if applied is None:
+        return empty
+    now = now or datetime.now(UTC)
+    days = (now - applied).days
+    if days < CHECKIN_FIRST_DAYS:
+        return empty
+    every = timedelta(days=CHECKIN_EVERY_DAYS)
+    answered = _parse(job.get("checkin_answered_at"))
+    asked = _parse(job.get("checkin_asked_at"))
+    open_ = answered is None or now - answered >= every
+    due = open_ and (asked is None or (now - asked >= every and days < CHECKIN_LAST_DAY))
+    return {"checkin_open": open_, "checkin_due": due, "checkin_offer_no_response": days >= CHECKIN_GHOST_DAYS}
+
+
+def due_checkins(
+    conn: sqlite3.Connection | None = None,
+    limit: int | None = MAX_CHECKINS,
+    now: datetime | None = None,
+) -> list[dict]:
+    """Applied jobs to ask "Heard back?" about today, most recent application first."""
+    conn = conn or get_connection()
+    rows = conn.execute(
+        "SELECT url, job_id, title, company, funnel_stage, outcome, first_response_at, applied_at, "
+        "checkin_asked_at, checkin_answered_at FROM jobs WHERE funnel_stage = 'applied' "
+        "AND outcome IS NULL AND applied_at IS NOT NULL"
+    ).fetchall()
+    now = now or datetime.now(UTC)
+    out = []
+    for row in rows:
+        d = dict(row)
+        if not checkin_state(d, now)["checkin_due"]:
+            continue
+        out.append({
+            "url": d["url"],
+            "job_id": d.get("job_id") or job_id_for_url(d["url"]),
+            "title": d.get("title") or "Untitled role",
+            "company": d.get("company") or "the company",
+            "applied_days_ago": max((now - _parse(d["applied_at"])).days, 0),
+        })
+    out.sort(key=lambda j: j["applied_days_ago"])
+    return out[:limit] if limit else out
+
+
+def format_checkins(items: list[dict], base_url: str) -> str:
+    """WhatsApp block: one "Heard back from <Company>? Tap: <link>" line per job."""
+    from jobwright.whatsapp import bold
+
+    base_url = base_url.rstrip("/")
+    lines = ["\U0001f4ec " + bold("Any news?")]
+    for job in items:
+        lines.append(f"Heard back from {job['company']}? Tap: {base_url}/jobs/{job['job_id']}?checkin=1")
+    return "\n".join(lines)
+
+
+def mark_checkins_asked(urls: list[str], conn: sqlite3.Connection | None = None, at: str | None = None) -> None:
+    """Stamp ``checkin_asked_at`` after the message carrying these check-ins went out."""
+    if not urls:
+        return
+    conn = conn or get_connection()
+    at = at or datetime.now(UTC).isoformat()
+    conn.executemany("UPDATE jobs SET checkin_asked_at = ? WHERE url = ?", [(at, u) for u in urls])
+    conn.commit()
+
+
+def record_checkin(url: str, answer: str, conn: sqlite3.Connection | None = None) -> None:
+    """Record a check-in answer, writing the existing stage / outcome.
+
+    interview = move to Interviewing (in_progress) and stamp the first reply;
+    rejected = Closed with outcome rejected; no_response = Closed as ghosted
+    (record_no_response); nothing_yet = only the timestamp, so it asks again
+    in CHECKIN_EVERY_DAYS.
+    """
+    if answer not in CHECKIN_ANSWERS:
+        raise ValueError(f"answer must be one of {', '.join(CHECKIN_ANSWERS)}")
+    conn = conn or get_connection()
+    now = datetime.now(UTC).isoformat()
+    if answer == "interview":
+        advance_funnel(url, "in_progress", "human", note="check-in: interview", conn=conn)
+        conn.execute("UPDATE jobs SET first_response_at = COALESCE(first_response_at, ?) WHERE url = ?", (now, url))
+    elif answer == "rejected":
+        advance_funnel(url, "closed", "human", note="check-in: they said no", outcome="rejected", conn=conn)
+    elif answer == "no_response":
+        record_no_response(url, conn=conn)
+    conn.execute(
+        "UPDATE jobs SET checkin_answered_at = ?, checkin_answer = ?, board_updated_by = 'human', "
+        "board_updated_at = ? WHERE url = ?",
+        (now, answer, now, url),
+    )
+    conn.commit()

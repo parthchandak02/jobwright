@@ -63,9 +63,9 @@ def test_atomic_writer_is_0660_even_with_a_strict_umask(tmp_path):
 def test_every_profile_writer_leaves_0660(profile):
     from jobwright.apply import answers
     from jobwright.onboarding import apply_draft
-    from jobwright.web.routers.quality import write_profile
+    from jobwright.web.routers.criteria import _write_profile
 
-    write_profile({"experience": {"target_role": "Program manager"}})
+    _write_profile({"experience": {"target_role": "Program manager"}})
     assert _mode(config.PROFILE_PATH) == 0o660
     config.PROFILE_PATH.chmod(0o600)
     apply_draft({"profile": {}, "searches": {"queries": ["program manager"]}})

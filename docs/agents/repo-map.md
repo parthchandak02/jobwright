@@ -6,7 +6,7 @@ Detailed paths for agents. Summary: [../../AGENTS.md](../../AGENTS.md).
 
 | Path | Purpose |
 |------|---------|
-| `src/jobwright/cli/` | Typer CLI package (one module per area, registered in `cli/__init__.py`): `run`, `tailor-job`, `apply` (dry-run unless `--live`), `notify`, `status`, `doctor`, `users`, `network`, `targets`, `eval`, `rescore`, `criteria`, `labels`, `preflight`, `ops` |
+| `src/jobwright/cli/` | Typer CLI package (one module per area, registered in `cli/__init__.py`): `run`, `tailor-job`, `apply` (daily picks, veto, answers), `notify`, `status`, `doctor`, `users`, `network`, `targets`, `eval`, `rescore`, `criteria`, `labels`, `preflight`, `ops` |
 | `src/jobwright/pipeline.py` | Stage orchestration (`STAGE_ORDER`, default brief stages, per-user flock, `logs/last_run.json`) |
 | `src/jobwright/run_registry.py` | Durable Auto Search / CLI runs (`users/<id>/logs/web_runs.json`) |
 | `src/jobwright/resume.py` | PDF source of truth → cached `resume/base.md` |
@@ -23,12 +23,11 @@ Detailed paths for agents. Summary: [../../AGENTS.md](../../AGENTS.md).
 | `src/jobwright/users.py` | Multi-profile registry (`users/users.yaml`: users with `emails`, `admins`, `ops_target`) |
 | `src/jobwright/database.py` | SQLite `jobs`, `stage_history`, `job_tombstones`, `score_labels`, `score_history`, `llm_usage` |
 | `src/jobwright/web/` | FastAPI Kanban dashboard (`app.py` + routers); `auth.py` (Cloudflare Access / dev), `session.py` (per-request profile); serves `frontend/dist` |
-| `frontend/` | Vite + React Kanban SPA (dev `:5120`, proxies `/api` → `:8002`). UI (design v2): `.cursor/skills/frontend-tasteful/` catalog; primitives in `components/ui/` + `PageHeader`, `SectionHeader`, `FormField`, `SaveStatus`, `ActionBar`, `EmptyState`, `PhoneTabBar` (phone nav), `StageTabs`. Welcome steps: `components/welcome/`. Settings (`ProfilePage`) tabs: `components/profile/*Tab.tsx` + `useAutosave`. Admin: `components/admin/`. WhatsApp: `DailyBriefDialog` (send now), `WhatsAppChatPicker` (admins), `ConnectedChat` (read-only for everyone else). Runs: `useAutoSearch` / `useTailorMaterials` / `useRunStream` + `RunProgressDialog`. Drawer: `MatchExplanation`, `RateJob`, `StagePicker`, `DismissDialog`, `CustomTailorDialog`. Pages: `WelcomePage`, `QualityPage`, `AdminPage`. Identity: `AppGate` + `lib/me.tsx` |
+| `frontend/` | Vite + React Kanban SPA (dev `:5120`, proxies `/api` → `:8002`). UI (design v2): `.cursor/skills/frontend-tasteful/` catalog; primitives in `components/ui/` + `PageHeader`, `SectionHeader`, `FormField`, `SaveStatus`, `ActionBar`, `EmptyState`, `PhoneTabBar` (phone nav), `StageTabs`. Welcome steps: `components/welcome/`. Settings (`ProfilePage`) tabs: `components/profile/*Tab.tsx` + `useAutosave`. Admin: `components/admin/`. WhatsApp: `DailyBriefDialog` (send now), `WhatsAppChatPicker` (admins), `ConnectedChat` (read-only for everyone else). Runs: `useAutoSearch` / `useTailorMaterials` / `useRunStream` + `RunProgressDialog`. Drawer: `MatchExplanation`, `RateJob`, `StagePicker`, `DismissDialog`, `CustomTailorDialog`. Pages: `WelcomePage`, `ReviewPage`, `AdminPage`, `ApplyPendingPage`, `ApplyEvidencePage`. Identity: `AppGate` + `lib/me.tsx` |
 | `src/jobwright/discovery/` | Cross-board dedupe (`dedupe.py`), JobSpy (`-w` / `JOBWRIGHT_DISCOVER_WORKERS`, known-URL skip), LinkedIn guest client (`linkedin.py`: one cookie-less client per run with adaptive pacing, filter cards before description fetch, 7-day reject memory in `logs/linkedin_rejects.json`), Workday (known-URL skip, `exclude_companies`, path fallback when location is blank), smart extract; `DISCOVER_MODE=fast|full` |
 | `src/jobwright/enrichment/` | Full JD fetch (JSON-LD, CSS, LLM) |
-| `src/jobwright/scoring/` | Scoring v2 (`matcher.py`, `pipeline_v2.py`, `criteria.py`, `examples.py`, `evaluate.py`, `criteria_miner.py`), `applied_similarity.py` (`rank_like_applied`: orders daily-list candidates before `brief_top_n` by TF-IDF similarity to 5+ past applications; called by `notify.py`, toggled by `JOBWRIGHT_RANK_LIKE_APPLIED`; `pytest tests/test_rank_like_applied.py -q`), legacy `scorer.py` (`JOBWRIGHT_SCORER=v1`), tailor, `tailor_instructions.py` (dashboard Auto/Custom prompts), `materials_format.py` (Markdown resume/cover assembly, `.md`/`.txt` path resolution, DOCX/PDF parser stripping, drawer preview formatting; used by `tailor-job`, `run tailor\|cover\|docx\|pdf`, `web/routers/{board,materials}.py`, `connector/materials.py`, and `apply/{launcher,runner}.py`; `pytest tests/test_materials_format.py -q`), cover letter, portfolio, PDF, DOCX, validator |
-| `src/jobwright/apply/` | Stage 6: launcher, Chrome workers, ATS helpers, providers |
-| `src/jobwright/apply/providers/` | `cursor-sdk` (default), `cursor-cli`, `claude` |
+| `src/jobwright/scoring/` | Scoring v2 (`matcher.py`, `pipeline_v2.py`, `criteria.py`, `examples.py`, `evaluate.py`, `criteria_miner.py`), `applied_similarity.py` (`rank_like_applied`: orders daily-list candidates before `brief_top_n` by TF-IDF similarity to 5+ past applications; called by `notify.py`, toggled by `JOBWRIGHT_RANK_LIKE_APPLIED`; `pytest tests/test_rank_like_applied.py -q`), legacy `scorer.py` (`JOBWRIGHT_SCORER=v1`), tailor, `tailor_instructions.py` (dashboard Auto/Custom prompts), `materials_format.py` (Markdown resume/cover assembly, `.md`/`.txt` path resolution, DOCX/PDF parser stripping, drawer preview formatting; used by `tailor-job`, `run tailor\|cover\|docx\|pdf`, `web/routers/{board,materials}.py`, and `connector/materials.py`; `pytest tests/test_materials_format.py -q`), cover letter, portfolio, PDF, DOCX, validator |
+| `src/jobwright/apply/` | Applying through the person's own Claude: `connector` (packet, gates, claims, `record_submission`), `answers` (answer bank), `hitl` (questions), `auto` (daily picks + veto), `safety`, `evidence`, `verify`, `ats/detect` |
 | `src/jobwright/network/` | LinkedIn CSV ranking (`rank.py`) + per-job connect (`per_job.py`) + Exa research (`research.py`) + per-job manual LinkedIn contacts (`manual_connections.py`: `manual_job_connections.json` CRUD via `get_manual_contacts`/`add_manual_contact`/`remove_manual_contact`/`normalize_linkedin_url` + `search_connections_csv`, backing `web/routers/connections.py` `/api/jobs/{url}/connections` & `/api/connections/search` in the job drawer; tests `pytest tests/test_manual_connections.py -q`) |
 | `src/jobwright/targets/` | Target company list builder |
 | `src/jobwright/config/*.yaml` | Shipped employers, sites, search templates; in `sites.yaml`, `blocked` = discovery (never surface), `apply_blocked` = LinkedIn (brief OK, never auto-apply) |
@@ -100,9 +99,8 @@ Kanban hosting: [dashboard-hosting.md](dashboard-hosting.md) (`jobwright.parthch
 | `PUT` | `/api/profile` | Save `schedule`, `weekly_summary`, `followup_days`, `whatsapp_target` (change is admin-only, 403 otherwise); re-syncs `jobwright-brief-<user>` only when schedule/chat change or the wrapper is missing; first sync after setup sends the one-time welcome |
 | `GET` / `POST` | `/api/whatsapp/chats`, `/api/whatsapp/test` | Chat list (admin-only, 403 otherwise); test message (non-admins: own chat only) |
 | `GET` / `POST` | `/api/onboarding/status`, `/profile`, `/draft`, `/confirm` | New-profile onboarding |
-| `GET` / `PUT` / `PATCH` / `POST` | `/api/criteria`, `/api/criteria/suggest` | Match criteria; `PATCH {notify_threshold}` changes only the cutoff (derived rules stay derived) |
-| `GET` / `POST` | `/api/quality`, `/api/quality/eval`, `/api/quality/rescore`, `/api/jobs/{url}/labels` | Match quality, label + score history |
-| `GET` / `PATCH` / `DELETE` / `PUT` / `POST` | `/api/admin/users[/{id}]`, `/api/admin/settings`, `/api/admin/watchdog`, `/api/admin/ops-test` | Admin only |
+| `GET` / `PUT` / `POST` | `/api/criteria`, `/api/criteria/suggest`, `/api/jobs/{url}/labels` | Match criteria; label + score history (`web/routers/criteria.py`) |
+| `GET` / `PATCH` / `DELETE` / `PUT` / `POST` | `/api/admin/overview`, `/api/admin/users[/{id}]` (PATCH: name, emails, chat, send time, search pause), `/api/admin/settings`, `/api/admin/access[/sync]`, `/api/admin/watchdog`, `/api/admin/ops-test`, `/api/admin/hermes-channels[/apply]` | Admin only |
 | `GET` / `PUT` | `/api/settings`, `/profile`, `/searches`, `/resume.pdf` | Searches, base resume PDF |
 | `PUT` / `GET` / `DELETE` | `/api/settings/cover-letters`, `/cover-letters/{id}/pdf` | Cover letter example PDFs |
 | `GET` | `/api/settings/materials` | Base resume + cover samples only (job drawer; cached per session in `getBaseMaterials`) |
@@ -114,7 +112,7 @@ PM2 process names: `jobwright-api`, `jobwright-ui`, `jobwright-tunnel`.
 | Variable | Role |
 |----------|------|
 | `FIREWORKS_API_KEY` / `GEMINI_API_KEY` | Stages 3-5 (+ docx/connect LLM); Gemini is also Fireworks empty-response failover |
-| `JOBWRIGHT_ANTHROPIC_API_KEY` | Claude for stages 3-5 when `LLM_MODEL=claude-*` (e.g. `claude-haiku-5-5`, [ADR-010](../adr/ADR-010-llm-provider-claude-haiku.md)); never `ANTHROPIC_API_KEY`, which switches on the apply agent. Gemini stays the failover for empty replies and refusals |
+| `JOBWRIGHT_ANTHROPIC_API_KEY` | Claude for stages 3-5 when `LLM_MODEL=claude-*` (e.g. `claude-haiku-5-5`, [ADR-010](../adr/ADR-010-llm-provider-claude-haiku.md)); never `ANTHROPIC_API_KEY`. Gemini stays the failover for empty replies and refusals |
 | `GEMINI_FALLBACK_MODEL` | Fallback model (default `gemini-3.7-flash`) |
 | `GEMINI_THINKING_LEVEL` | Gemini 3.x thinking (`low` default; `minimal\|low\|medium\|high`) |
 | `EXA_API_KEY` | Optional web research for per-job connections |
@@ -143,4 +141,4 @@ PM2 process names: `jobwright-api`, `jobwright-ui`, `jobwright-tunnel`.
 | `JOBWRIGHT_WEB_RUN_ID` | Set by `/api/run` so CLI does not create a second registry row |
 | `JOBWRIGHT_LOG_LEVEL` | `DEBUG` when `jobwright run --verbose` (Auto Search always passes `--verbose`) |
 
-Templates: `.env.example`, `config/live.env.example`.
+Template: `.env.example`.

@@ -1,11 +1,8 @@
-"""Evidence for every apply attempt: a ``submissions`` row plus a run folder.
+"""Evidence for every connector application: a ``submissions`` row plus a run folder.
 
 Run folder: ``<user dir>/apply-runs/<run_id>/`` (0700) holding
-``filled.png`` (form filled), ``review.png`` (just before the final submit, or
-the dry-run stop point), ``confirmation.png`` (after submit), any
-``step-*.png`` the agent took, ``transcript.jsonl`` (every model turn and tool
-call; secrets are never in it: tool results only say "[secret]") and
-``answers.json`` (every field label / value / source).
+``confirmation.png`` (the screenshot the person's Claude sent with
+``record_submission``) and ``answers.json`` (every field label / value / source).
 """
 
 from __future__ import annotations
@@ -13,15 +10,49 @@ from __future__ import annotations
 import json
 import os
 import secrets
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from jobwright import config
-from jobwright.apply.fill import FieldRecord, Need
 from jobwright.database import get_connection
 
-SCREENSHOT_NAMES = ("filled", "review", "confirmation")
+@dataclass
+class FieldRecord:
+    """One filled form field: label, value and where the value came from."""
+
+    label: str
+    value: str
+    source: str
+    required: bool = False
+    key: str | None = None  # answer-bank key when the value came from saved answers
+    attestation: bool = False
+    selector: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class Need:
+    """Something only the person can give (an answer, a code, a CAPTCHA)."""
+
+    kind: str  # answer | captcha | email_code | account
+    detail: str  # "<key|question|field>: <label>", or the bare question text
+    key: str | None = None
+    category: str | None = None
+
+    @property
+    def question(self) -> str:
+        """The human-readable part (the question / field label)."""
+        head, sep, rest = self.detail.partition(": ")
+        return rest if sep and head and " " not in head.strip() else self.detail
+
+    def as_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["question"] = self.question
+        return d
 
 
 def new_run_id() -> str:
@@ -41,46 +72,6 @@ def run_dir(run_id: str) -> Path:
         except OSError:
             pass
     return d
-
-
-class Transcript:
-    """Append-only JSONL log. ``forbidden`` values must never appear in it."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self.forbidden: set[str] = set()
-
-    def forbid(self, value: str | None) -> None:
-        if value and len(value) >= 4:
-            self.forbidden.add(value)
-
-    def scrub(self, text: str) -> str:
-        for secret in self.forbidden:
-            if secret in text:
-                text = text.replace(secret, "[secret]")
-        return text
-
-    def write(self, kind: str, data: Any) -> None:
-        line = json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "kind": kind,
-                           "data": data}, default=str, ensure_ascii=False)
-        line = self.scrub(line)
-        fd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as fh:
-            fh.write(line + "\n")
-
-
-def start_submission(job: dict, run_id: str, *, ats: str | None, provider: str, model: str | None,
-                     dry_run: bool, conn=None) -> int:
-    conn = conn or get_connection()
-    cur = conn.execute(
-        "INSERT INTO submissions (run_id, job_url, job_id, company, title, dedupe_key, ats, provider, model, "
-        "dry_run, outcome, run_dir, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)",
-        (run_id, job.get("url"), job.get("job_id"), job.get("company") or job.get("site"), job.get("title"),
-         job.get("dedupe_key"), ats, provider, model, 1 if dry_run else 0, str(run_dir(run_id)),
-         datetime.now(timezone.utc).isoformat(timespec="seconds")),
-    )
-    conn.commit()
-    return int(cur.lastrowid)
 
 
 def finish_submission(

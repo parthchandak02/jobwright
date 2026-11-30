@@ -137,7 +137,7 @@ def test_summary_counts_and_message(profile, monkeypatch):
     msg = summary.build_summary(stats, "https://dash.example/", "Ann Lee")
     assert msg.startswith("\U0001f4ca Hi Ann, here is your *job search week*")
     assert "\U0001f50d 2 new jobs found" in msg and "\U0001f4e8 1 job sent to you" in msg
-    assert "1 job moved to interviews" in msg and "offer" not in msg
+    assert "1 job now Interviewing" in msg and "offer" not in msg
     assert f"https://dash.example/jobs/{job_id_for_url('https://x.com/top')}" in msg
     assert "*Waiting Role*\n\U0001f3e2 Acme  \u00b7  applied 14 days ago" in msg
     assert msg.rstrip().endswith("Your board: https://dash.example/")

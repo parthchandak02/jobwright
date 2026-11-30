@@ -363,55 +363,7 @@ def test_stream_run_falls_back_to_registry_after_memory_clear(api_client, monkey
     assert "data: [done RC=0]\n\n" in res.text
 
 
-def test_apply_endpoint_safety_gates_and_flags(api_client, monkeypatch):
-    import jobwright.users as users_mod
-
-    captured: list[list[str]] = []
-
-    def _capture(args, user_id):
-        captured.append(args)
-        return [sys.executable, "-c", "pass"]
-
-    monkeypatch.setattr("jobwright.web.routers.runs._jobwright_cmd", _capture)
-
-    # Dry-run succeeds even with apply_enabled=false and forwards url + limit.
-    dry = api_client.post(
-        "/api/apply",
-        json={"dry_run": True, "limit": 3, "url": "https://example.com/jobs/1"},
-    )
-    assert dry.status_code == 200
-    assert dry.json()["dry_run"] is True
-    assert dry.json()["kind"] == "apply"
-    assert captured[-1] == ["apply", "-w", "1", "--limit", "3", "--dry-run", "--url", "https://example.com/jobs/1"]
-
-    # Live apply refuses without confirm=true, without apply_enabled, and when apply_via != 'server'.
-    no_confirm = api_client.post("/api/apply", json={"dry_run": False, "confirm": False})
-    assert no_confirm.status_code == 400
-    assert "confirm=true" in no_confirm.json()["detail"]
-
-    disabled = api_client.post("/api/apply", json={"dry_run": False, "confirm": True})
-    assert disabled.status_code == 403
-    assert "apply_enabled is false" in disabled.json()["detail"]
-
-    users_mod.update_user("testdash", apply_enabled=True, apply_via="connector")
-    wrong_via = api_client.post("/api/apply", json={"dry_run": False, "confirm": True})
-    assert wrong_via.status_code == 403
-    assert "apply_via: connector" in wrong_via.json()["detail"]
-
-    # Authorized server-runner live apply spawns with --live.
-    users_mod.update_user("testdash", apply_via="server")
-    live = api_client.post(
-        "/api/apply",
-        json={"dry_run": False, "confirm": True, "url": "https://example.com/jobs/2"},
-    )
-    assert live.status_code == 200
-    assert live.json()["dry_run"] is False
-    assert captured[-1] == ["apply", "-w", "1", "--limit", "1", "--live", "--url", "https://example.com/jobs/2"]
-
-
 def test_mark_applied_endpoint_updates_card_and_404s_missing(api_client):
-    # Pre-import on main thread so module-level signal.signal in launcher does not run inside worker thread.
-    import jobwright.apply.launcher  # noqa: F401
     from jobwright.database import get_connection, job_id_for_url
 
     assert api_client.post("/api/jobs/missing-id/applied").status_code == 404

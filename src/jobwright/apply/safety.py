@@ -1,17 +1,14 @@
 """Safety rails for automatic applications.
 
-Checked by ``apply/runner.py`` before every attempt (and by ``apply auto``
-when it picks jobs):
+Used by ``apply pick`` when it picks jobs (``apply/auto.py``) and by the
+connector gates (``apply/connector.py``):
 
 - ``JOBWRIGHT_APPLY_KILL`` (any non-empty value except 0/false/no) stops every
-  apply, dry runs included.
+  apply.
 - ``apply_via`` (users.yaml) says who applies: ``connector`` (default, the
-  person's own Claude through the jobwright connector, ``apply/connector.py``),
-  ``server`` (this runner) or ``off``. A live run on one channel is refused
-  when the profile applies through another.
-- Server-side live submits need ``apply_enabled`` in users.yaml, and the profile must not
-  be ``apply_paused`` (set automatically after ``CONSECUTIVE_FAILURE_LIMIT``
-  failed or unverified live attempts in a row).
+  person's own Claude through the jobwright connector) or ``off``.
+- The profile must not be ``apply_paused`` (set automatically after
+  ``CONSECUTIVE_FAILURE_LIMIT`` failed or unverified attempts in a row).
 - ``apply_daily_cap`` live submissions per local day (default 2).
 - ``apply_min_score`` (default 8) on the effective score (the person's own
   rating wins over the model's).
@@ -179,39 +176,22 @@ def maybe_auto_pause(user_id: str | None, conn=None) -> bool:
     return True
 
 
-CHANNELS = ("server", "connector")
-
-
-def check_profile(user_id: str | None, *, live: bool, channel: str = "server") -> GateResult:
-    """Profile-level gates (kill switch, channel, enabled, paused, daily cap).
-
-    ``channel`` is who is about to apply: ``server`` (the runner) or
-    ``connector`` (the person's own Claude). ``apply_enabled`` is only required
-    for the server: with the connector the person's Claude fills the form in
-    the person's own browser and ``apply_enabled`` only decides whether it may
-    also press Submit (``apply/connector.py``).
-    """
+def check_profile(user_id: str | None) -> GateResult:
+    """Profile-level gates (kill switch, apply_via, paused, daily cap)."""
     reasons: list[str] = []
     if kill_switch_on():
         reasons.append("kill switch JOBWRIGHT_APPLY_KILL is set")
-    if live:
-        user = _user(user_id)
-        if user is None:
-            reasons.append("unknown profile")
-        else:
-            via = getattr(user, "apply_via", "connector")
-            if via == "off":
-                reasons.append("applying is turned off for this profile (apply_via: off)")
-            elif via != channel:
-                who = "its own Claude (connector)" if via == "connector" else "the server runner"
-                reasons.append(f"this profile applies through {who} (apply_via: {via})")
-            if channel == "server" and not user.apply_enabled:
-                reasons.append("apply_enabled is false")
-            if user.apply_paused:
-                reasons.append(f"auto-apply paused: {user.apply_paused_reason or 'paused'}")
-            cap = user.apply_daily_cap
-            if live_submissions_today() >= cap:
-                reasons.append(f"daily cap reached ({cap})")
+    user = _user(user_id)
+    if user is None:
+        reasons.append("unknown profile")
+    else:
+        if getattr(user, "apply_via", "connector") != "connector":
+            reasons.append("applying is turned off for this profile (apply_via: off)")
+        if user.apply_paused:
+            reasons.append(f"auto-apply paused: {user.apply_paused_reason or 'paused'}")
+        cap = user.apply_daily_cap
+        if live_submissions_today() >= cap:
+            reasons.append(f"daily cap reached ({cap})")
     return GateResult(not reasons, reasons)
 
 

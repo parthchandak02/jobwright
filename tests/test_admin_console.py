@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import sys
 import time
 from datetime import UTC, datetime, timedelta
 
@@ -116,9 +115,7 @@ def console(tmp_path, monkeypatch):
 
 ROUTES = [
     ("get", "/api/admin/overview", None),
-    ("patch", "/api/admin/users/ann", {"human_gate": False}),
-    ("post", "/api/admin/users/ann/test-message", None),
-    ("post", "/api/admin/users/ann/run", None),
+    ("patch", "/api/admin/users/ann", {"search_enabled": False}),
 ]
 
 
@@ -146,33 +143,13 @@ def test_overview_shape_with_broken_profile(console):
     assert ann["last_brief"]["notified"] == 8 and ann["last_brief"]["status"] == "ok"
     assert ann["whatsapp"] == {"target": ANN_GROUP, "name": "Ann - Job Applications", "type": "group"}
     assert (ann["hour"], ann["minute"], ann["schedule_label"]) == (6, 0, "Every day at 6:00 AM")
-    assert ann["notify_threshold"] == 7 and ann["recommended_threshold"] == 6
     assert ann["counts"] == {"new_7d": 2, "sent_7d": 1, "applied_total": 1, "open": 2, "backlog": 0,
                              "followups_due": 1}
-    assert ann["cost_30d"] == {"tokens": 150, "cost_usd": 0.5}
+    assert "cost_30d" not in ann and "notify_threshold" not in ann
     assert ann["brief_cron"] is True and ann["error"] is None
     assert bo["health"]["level"] == "fail" and "profile.json" in bo["health"]["lines"][0]
     assert bo["whatsapp"]["target"] is None and bo["brief_cron"] is False
     assert (bo["hour"], bo["minute"]) == (7, 30)
-
-
-def test_patch_threshold_keeps_derived(console):
-    from jobwright import config
-    from jobwright.scoring.criteria import load_criteria
-
-    client, h, root = console
-    boss = h("boss@example.com")
-    assert client.patch("/api/admin/users/ann", json={"notify_threshold": 11}, headers=boss).status_code == 400
-    res = client.patch("/api/admin/users/ann", json={"notify_threshold": 6}, headers=boss)
-    assert res.status_code == 200, res.text
-    assert res.json()["user"]["notify_threshold"] == 6 and res.json()["cron"] is None
-    profile = json.loads((root / "ann" / "profile.json").read_text(encoding="utf-8"))
-    assert profile["match_criteria"] == {"notify_threshold": 6}
-    assert profile["experience"]["target_role"] == "Product manager"
-    criteria = load_criteria(profile)
-    assert criteria.derived and criteria.notify_threshold == 6
-    with config.user_context("ann"):
-        assert config.PROFILE_PATH.stat().st_mode & 0o777 == 0o660
 
 
 def test_patch_registry_fields_and_validation(console):
@@ -180,17 +157,16 @@ def test_patch_registry_fields_and_validation(console):
 
     client, h, _ = console
     boss = h("boss@example.com")
-    res = client.patch("/api/admin/users/ann", json={"weekly_summary": False, "followup_days": 14,
-                                                     "human_gate": False, "brief_top_n": 0}, headers=boss)
+    res = client.patch("/api/admin/users/ann", json={"emails": ["ann@example.com", "ann2@example.com"]}, headers=boss)
     assert res.status_code == 200, res.text
-    user = get_user("ann")
-    assert (user.weekly_summary, user.followup_days, user.human_gate, user.brief_top_n) == (False, 14, False, 0)
-    for bad in ({"followup_days": 0}, {"hour": 7}, {"hour": 25, "minute": 0}, {"brief_top_n": -1},
-                {"schedule": "*/5 * * * *"}, {"name": " "}, {}):
+    assert get_user("ann").emails == ["ann@example.com", "ann2@example.com"]
+    # Only login, chat, send time and search pause are edited here; the rest lives in the person's Settings.
+    for bad in ({"hour": 7}, {"hour": 25, "minute": 0}, {"schedule": "*/5 * * * *"}, {"name": " "}, {},
+                {"human_gate": False}, {"notify_threshold": 6}):
         r = client.patch("/api/admin/users/ann", json=bad, headers=boss)
         assert r.status_code == 400, (bad, r.text)
         assert r.json()["detail"]
-    assert client.patch("/api/admin/users/nobody", json={"human_gate": True}, headers=boss).status_code == 404
+    assert client.patch("/api/admin/users/nobody", json={"search_enabled": True}, headers=boss).status_code == 404
 
 
 def test_patch_schedule_ensures_cron_only_for_set_up_users(console, monkeypatch):
@@ -213,51 +189,6 @@ def test_patch_schedule_ensures_cron_only_for_set_up_users(console, monkeypatch)
     client.patch("/api/admin/users/ann", json={"whatsapp_target": "120363400000000001@g.us"}, headers=boss)
     assert calls[-1] == ("ann", "15 8 * * *")
     assert get_user("ann").whatsapp_target == "whatsapp:120363400000000001@g.us"
-
-
-def test_test_message(console, monkeypatch):
-    client, h, _ = console
-    boss = h("boss@example.com")
-    sent = []
-    monkeypatch.setattr("jobwright.whatsapp.send_test", lambda target, name="": sent.append((target, name)))
-    res = client.post("/api/admin/users/bo/test-message", headers=boss)
-    assert res.status_code == 400 and "no WhatsApp chat" in res.json()["detail"]
-    res = client.post("/api/admin/users/ann/test-message", headers=boss)
-    assert res.status_code == 200, res.text
-    assert res.json() == {"sent": True, "target": ANN_GROUP}
-    assert sent == [(ANN_GROUP, "Ann")]
-
-
-def test_run_starts_in_user_context(console, monkeypatch):
-    from jobwright import config
-    from jobwright.pipeline import BRIEF_STAGES_HUMAN_GATED
-    from jobwright.run_registry import load_registry
-    from jobwright.web.routers import runs as runs_mod
-
-    client, h, root = console
-    seen = []
-
-    def fake_cmd(args, user_id):
-        seen.append((list(args), user_id, config.get_active_user_id()))
-        return [sys.executable, "-c", "pass"]
-
-    monkeypatch.setattr(runs_mod, "_jobwright_cmd", fake_cmd)
-    res = client.post("/api/admin/users/ann/run", headers=h("boss@example.com"))
-    assert res.status_code == 200, res.text
-    handle = res.json()
-    try:
-        assert seen and seen[0][1] == "ann" and seen[0][2] == "ann" and seen[0][0][0] == "run"
-        assert handle["user"] == "ann" and handle["kind"] == "pipeline"
-        assert handle["stages"] == list(BRIEF_STAGES_HUMAN_GATED)
-        assert handle["log_path"].startswith(str((root / "ann").resolve()))
-        with config.user_context("ann"):
-            assert handle["run_id"] in {e["run_id"] for e in load_registry()}
-        with config.user_context("bo"):
-            assert handle["run_id"] not in {e["run_id"] for e in load_registry()}
-    finally:
-        info = runs_mod._runs.pop(handle["run_id"], None)
-        if info:
-            info["proc"].wait(timeout=10)
 
 
 def test_search_enabled_read_write_and_permissions(console):

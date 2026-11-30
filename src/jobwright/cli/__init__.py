@@ -6,10 +6,10 @@ and are registered here, in the order ``jobwright --help`` lists them:
 | Module | Commands |
 |--------|----------|
 | ``stages``    | ``init``, ``run`` |
-| ``apply_cmds`` | ``apply`` (+ ``auto``, ``pick``, ``veto``, ``due``, ``provide``, ...), ``answers ...`` |
+| ``apply_cmds`` | ``apply`` (``pick``, ``veto``, ``provide``, ...), ``answers ...`` |
 | ``materials`` | ``tailor-job``, ``network``, ``targets`` |
 | ``health``    | ``status``, ``dashboard``, ``doctor``, ``preflight`` |
-| ``brief``     | ``notify``, ``summary``, ``briefstats``, ``dedupe``, ``expire`` |
+| ``brief``     | ``notify``, ``summary``, ``briefstats``, ``metrics``, ``dedupe``, ``expire`` |
 | ``scoring``   | ``eval``, ``rescore``, ``criteria ...``, ``labels ...`` |
 | ``users`` / ``ops`` / ``access`` / ``hermes`` | the sub-apps of the same name |
 
@@ -108,7 +108,7 @@ def _register_usage_flush() -> None:
 # ---------------------------------------------------------------------------
 
 from jobwright.cli.access import _access_call, _print_access_plan, access_app, access_status, access_sync  # noqa: E402
-from jobwright.cli.brief import briefstats_cmd, dedupe, expire, notify, summary  # noqa: E402
+from jobwright.cli.brief import briefstats_cmd, dedupe, expire, metrics_cmd, notify, summary  # noqa: E402
 from jobwright.cli.health import dashboard, doctor, preflight, status  # noqa: E402
 from jobwright.cli.hermes import hermes_app, hermes_channels_cmd  # noqa: E402
 from jobwright.cli.materials import network, tailor_job, targets  # noqa: E402
@@ -134,7 +134,7 @@ from jobwright.cli.scoring import (  # noqa: E402
     labels_list,
     rescore,
 )
-from jobwright.cli.apply_cmds import answers_app, apply, apply_app  # noqa: E402
+from jobwright.cli.apply_cmds import answers_app, apply_app  # noqa: E402
 from jobwright.cli.stages import init, run  # noqa: E402
 from jobwright.cli.users import users_add, users_app, users_list, users_remove, users_set, users_show  # noqa: E402
 
@@ -150,6 +150,7 @@ app.command()(doctor)
 app.command()(notify)
 app.command()(summary)
 app.command("briefstats")(briefstats_cmd)
+app.command("metrics")(metrics_cmd)
 app.command()(network)
 app.command()(targets)
 app.add_typer(criteria_app, name="criteria")
@@ -167,7 +168,7 @@ __all__ = [
     "VALID_STAGES", "app", "console", "err_console", "log", "main",
     "_bootstrap", "_configure_logging", "_load_profile_or_none", "_register_usage_flush", "_resolve_user_option",
     "_access_call", "_print_access_plan", "access_app", "access_status", "access_sync",
-    "briefstats_cmd", "dedupe", "expire", "notify", "summary",
+    "briefstats_cmd", "dedupe", "expire", "metrics_cmd", "notify", "summary",
     "dashboard", "doctor", "preflight", "status",
     "hermes_app", "hermes_channels_cmd",
     "network", "tailor_job", "targets",

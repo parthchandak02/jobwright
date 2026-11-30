@@ -148,7 +148,6 @@ jobwright/
 │   └── config/               # Packaged YAML/JSON (employers, sites, searches)
 ├── bin/job-apply-pp-cli      # Agent-native CLI wrapper
 ├── scripts/                  # Hermes cron + install helpers
-├── config/live.env.example   # Live-apply env template
 ├── tests/                    # Test suite
 └── docs/                     # All docs (this folder)
     └── adr/                  # Architecture decision records

@@ -173,7 +173,7 @@ def _source_warnings(sources: dict) -> list[str]:
     return out
 
 
-NO_LIST_FAIL_DAYS = 2  # no list for this many days while the search is on is its own FAIL
+NO_LIST_FAIL_DAYS = 1  # a full day with no list or quiet-day note while the search is on is its own FAIL
 
 
 def _local_date(text: str | None):
@@ -355,6 +355,12 @@ def build_brief_report(status_file: Path | None = None) -> Report:
             bump("fail", f"nothing sent to the person for {days} days while search is on")
         elif not paused and days is None and _oldest_job_age_days(conn) >= NO_LIST_FAIL_DAYS:
             bump("fail", "no list ever sent while search is on")
+        try:
+            from jobwright.metrics import summary_line
+
+            rep.lines.append(summary_line(conn))  # information only, never an alert by itself
+        except Exception as exc:  # noqa: BLE001
+            rep.lines.append(f"7d use: unavailable ({type(exc).__name__})")
         cost = conn.execute(
             "SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0), SUM(cost_usd) FROM llm_usage "
             "WHERE at >= datetime('now', '-1 day')"

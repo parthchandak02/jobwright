@@ -58,7 +58,6 @@ flowchart TD
   <tr>
     <td align="center" width="25%"><img src="docs/images/settings-daily-list.png" alt="Settings, Daily list: connected chat, send time, weekly summary, follow-up reminders" width="200"><br><sub><b>Settings</b><br>Chat, send time, reminders</sub></td>
     <td align="center" width="25%"><img src="docs/images/admin.png" alt="Admin: system status and the people list with each person's chat and send time" width="200"><br><sub><b>Admin</b><br>People, chats and system health</sub></td>
-    <td align="center" width="25%"><img src="docs/images/match-quality.png" alt="Match quality: 58 jobs sent, 34 ratings, picks right about 8 in 10 times, and a suggestion to use a 6+ cutoff" width="200"><br><sub><b>Match quality</b><br>How often picks are right</sub></td>
     <td align="center" width="25%"><img src="docs/images/materials.png" alt="Job drawer, Resume section: tailored resume for this job with Auto Tailor, Custom and Download" width="200"><br><sub><b>Materials</b><br>Tailored resume and cover letter</sub></td>
   </tr>
 </table>
@@ -75,13 +74,13 @@ flowchart TD
 | Daily list | One WhatsApp message per day with new jobs above your cutoff, a "worth a look" count just under it, and up to 3 due follow-ups |
 | Pause the search | "Keep looking for new jobs" (Settings, Daily list; per person, on by default). Turn it off to stop the daily search while you work through a big backlog: no new jobs are found or sent, follow-up reminders still arrive, and the board shows a banner with a one-tap Resume |
 | Match explanation and ratings | Score, confidence and reasons per job; thumbs up/down and "Not for me" with reasons become labels for future scoring |
-| Match quality | `/quality` shows how often the scorer agreed with you and offers a one-tap cutoff change; `jobwright eval` reports precision and recall |
+| Match quality | `jobwright eval` reports precision and recall on your ratings (weekly cron) |
 | Tailored materials | Resume and cover letter per job from your base resume and examples, exported as DOCX (optional PDF); a validator blocks resumes that fail checks |
 | Connections | Ranks people from your LinkedIn `Connections.csv` export who are worth contacting at each company |
 | Tracking | Kanban lanes Backlog, Prepare, Applied, In Progress, Offer, Closed; follow-up reminders after 10 days (per person); Sunday recap |
-| Multi-user | Each login sees only its own profile behind Cloudflare Access; admins add people, connect their WhatsApp chats and see cost per person |
+| Multi-user | Each login sees only its own profile behind Cloudflare Access; admins add people, connect their WhatsApp chats and set their send time |
 | Ops | Every brief ends with an operator report (per-source discovery health included); a watchdog flags missed, stuck or timed-out briefs and retries a failed daily list; alerts fall back to a macOS notification or ntfy when WhatsApp is down; nightly integrity-checked backups with `ops restore` |
-| Apply (optional) | A browser agent fills and submits forms. Dry-run unless `--live`, never from cron, LinkedIn blocked |
+| Apply with your own Claude (optional) | Your Claude, in your own browser, fills forms from your saved answers; jobwright checks the limits and keeps the evidence. LinkedIn blocked |
 
 ## Try it in 5 minutes
 
@@ -103,7 +102,7 @@ uv run --extra web --with pillow python scripts/readme_images.py --demo
 
 1. A Chromium window opens on the board, signed in as the demo admin "Alex Rivera".
 2. Click **Senior Product Designer** at Northwind Labs to open the job drawer and its match explanation.
-3. Open **Match quality**, **Settings** (Daily list tab) and **Admin** from the sidebar (on a phone, the tab bar at the bottom).
+3. Open **Settings** (Daily list tab) and **Admin** from the sidebar (on a phone, the tab bar at the bottom).
 4. Close the window to stop. Edits are not saved anywhere.
 
 Expected terminal output: `Demo running with fake data. Close the browser window to stop.`
@@ -157,7 +156,6 @@ On top of the CLI setup you need:
 | pm2 or tmux | Running the API and UI | `./scripts/restart.sh` (pm2) or `./scripts/restart.sh --tmux` |
 | Hermes + `hermes` CLI with a WhatsApp bridge | Daily list, alerts, welcome message | [docs/agents/hermes-setup.md](docs/agents/hermes-setup.md), [install-hermes-skill.md](docs/agents/install-hermes-skill.md) |
 | Cloudflare Tunnel + Access | Hosted multi-user login | `JOBWRIGHT_CF_TEAM_DOMAIN`, `JOBWRIGHT_CF_AUD`; [docs/agents/dashboard-hosting.md](docs/agents/dashboard-hosting.md) |
-| `CURSOR_API_KEY`, Chrome, Node.js | Optional browser apply | [docs/agents/cursor-setup.md](docs/agents/cursor-setup.md) |
 
 ```bash
 cp ecosystem.config.example.js ecosystem.config.js
@@ -183,7 +181,7 @@ A normal day for a job seeker:
 5. After 10 days without a stage change you get a follow-up reminder in the drawer, in the daily list and in the Sunday recap.
 
 > [!TIP]
-> Rate about ten jobs in the first days (the board shows a "Rate 10 jobs" banner until you do). Ratings are the fastest way to make the list sharper, and **Match quality** shows whether a different cutoff would suit you better.
+> Rate about ten jobs in the first days in **Quick review**. Ratings are the fastest way to make the list sharper.
 
 ### From your own Claude
 
@@ -211,7 +209,7 @@ Guide: [docs/agents/claude-connector.md](docs/agents/claude-connector.md); desig
 | `cover-letter/examples/` | Style and tone for cover letters |
 | `connections.csv` (optional) | LinkedIn export for per-job connections |
 
-**Registry** `users/users.yaml`: each profile's login `emails`, `whatsapp_target`, `schedule`, `human_gate` (review-first, on for new profiles), `brief_top_n` (10 for new profiles), `weekly_summary`, `followup_days`, `search_enabled` (default true; false pauses the daily search), `apply_enabled`, `apply_via` (`connector` = your own Claude applies, default; `server`; `off`); top-level `admins` and `ops_target`.
+**Registry** `users/users.yaml`: each profile's login `emails`, `whatsapp_target`, `schedule`, `human_gate` (review-first, on for new profiles), `brief_top_n` (10 for new profiles), `weekly_summary`, `followup_days`, `search_enabled` (default true; false pauses the daily search), `apply_enabled` (your Claude may press Submit), `apply_via` (`connector` = your own Claude applies, default; `off`); top-level `admins` and `ops_target`.
 
 **Environment** (one gitignored `.env` at the repo root, shared by all profiles; full commented list in [.env.example](.env.example)):
 
@@ -239,9 +237,9 @@ Guide: [docs/agents/claude-connector.md](docs/agents/claude-connector.md); desig
 ## Safety and security
 
 > [!WARNING]
-> Live apply submits real applications, and the daily list, test messages and the one-time welcome are real WhatsApp messages. In any sandbox, worktree or test run set `JOBWRIGHT_HERMES_DRY_RUN=1` (`restart.sh --tmux` does this for you), and never run a brief or `jobwright_smoke.sh` for a real profile without it.
+> The daily list, test messages and the one-time welcome are real WhatsApp messages. In any sandbox, worktree or test run set `JOBWRIGHT_HERMES_DRY_RUN=1` (`restart.sh --tmux` does this for you), and never run a brief or `jobwright_smoke.sh` for a real profile without it.
 
-- **Find and prepare only by default.** `jobwright apply` is dry-run unless `--live`; live apply needs `apply_enabled` for the profile and runs only from the dashboard button (with a confirm) or an explicit command, never from cron. Auto-apply to LinkedIn is blocked in code.
+- **jobwright never submits an application itself.** Only your own Claude applies, in your own browser, within your daily limit and minimum score; it presses Submit only when you turned that on. Auto-apply to LinkedIn is blocked in code.
 - **No invented experience.** Tailoring works only from your base resume; a resume that fails validation is not saved or exported.
 - **No silent failures.** Problems (failed preflight or stages, a crashed, locked or timed-out pipeline, a broken or rate-limited job board, zero scored jobs, notify failure, a brief that never ran or is stuck) alert the operator's chat, not the job seeker's, with a macOS notification or ntfy fallback when WhatsApp itself is down. If some stages fail, the list still goes out with whatever is ready, and the same job is never sent twice.
 - **Each login sees only its own profile.** Cloudflare Access verifies the login; the API binds the profile per request. A connected Claude gets a token for one profile only (scoped, hashed at rest, revocable in Settings → Claude). Only admins can list or change WhatsApp chats.
@@ -285,7 +283,7 @@ It loads the built UI in headless Chromium, answers every `/api/**` call with th
 | 5a. PDF | `run pdf` | HTML/PDF export |
 | 5b. DOCX | `run docx` | Word documents of the resume and cover letter |
 | 5c. Connect | `run connect` | Ranks LinkedIn connections per job |
-| 6. Apply | `apply` | Browser agent fills and submits forms (optional, gated) |
+| 6. Apply | `apply pick` | Daily picks your own Claude applies to (optional, gated) |
 
 `jobwright run` with no stages runs the profile's default list. With `human_gate` (review-first, the default for new profiles) that is `discover enrich score portfolio connect`, and materials are made on demand. Without it, every stage 1 to 5c runs, including `pdf`. Explicit stage lists run as given. Runs hold a per-profile lock, so cron, dashboard and CLI never overlap.
 
@@ -309,15 +307,14 @@ jobwright --user <id> criteria show | suggest [--save]
 jobwright --user <id> labels list | export FILE
 jobwright --user <id> eval                             # precision / recall on your ratings
 jobwright --user <id> rescore --scope active|labeled|all|since:<days> [--dry-run]
-jobwright --user <id> apply [--limit 1]                # dry-run
-jobwright --user <id> apply --live --url "https://..." # needs apply_enabled
+jobwright --user <id> apply pick | veto <n|all>       # daily picks for the person's own Claude
 jobwright users list | add | set
 jobwright ops brief-report | watchdog | set-target | backup | restore | release-uncertain | install-crons | weekly-eval
 jobwright access status | sync [--yes]                 # Cloudflare Access allowlist
 jobwright hermes channels [--apply]                    # per-profile WhatsApp group prompts
 ```
 
-Agent-native JSON wrapper: `./bin/job-apply-pp-cli status --agent --user <id>`. Apply agent provider: `AGENT_PROVIDER=cursor-sdk` (default), `cursor-cli` or `claude`.
+Agent-native JSON wrapper: `./bin/job-apply-pp-cli status --agent --user <id>`.
 
 </details>
 
@@ -352,7 +349,6 @@ FastAPI under `/api`, full list in [docs/agents/repo-map.md](docs/agents/repo-ma
 | `POST /api/jobs/{id}/tailor[/resume\|/cover]` | Tailored materials on demand |
 | `GET /api/notify/preview`, `POST /api/notify` | Preview or send the daily list |
 | `GET/PUT/PATCH /api/criteria` | Match rules; `PATCH` changes only the cutoff |
-| `GET /api/quality` | Match quality summary |
 | `/api/onboarding/*` | Welcome flow |
 | `/api/admin/*` | Admin only |
 
@@ -369,7 +365,6 @@ jobwright/
 ├── scripts/                  # daily brief, Hermes cron installers, restart.sh, readme_images.py
 ├── templates/hermes-skill/   # thin loader copied to ~/.hermes/skills/
 ├── bin/job-apply-pp-cli      # agent-native CLI wrapper
-├── config/live.env.example   # live-apply env template
 ├── profile.example.json      # onboarding template
 ├── tests/
 └── docs/                     # docs, ADRs, images

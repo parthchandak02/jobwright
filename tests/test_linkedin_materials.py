@@ -120,40 +120,6 @@ def test_linkedin_in_pending_tailor_and_portfolio_and_cover(linkedin_db):
     assert hasattr(cover_letter, "run_cover_letters")
 
 
-def test_list_ready_includes_linkedin(linkedin_db, monkeypatch):
-    from jobwright.apply.launcher import list_ready_jobs
-    import jobwright.config as config
-
-    _conn, _db, li_url, _resume = linkedin_db
-    monkeypatch.setattr(config, "load_blocked_sites", lambda: (set(), []))
-    # Keep real apply_blocked - LinkedIn must still surface for materials/connect.
-
-    ready = list_ready_jobs(min_score=7, limit=5)
-    assert any(j["url"] == li_url for j in ready)
-
-
-def test_apply_queue_excludes_linkedin(linkedin_db, monkeypatch):
-    from jobwright.apply import launcher
-    import jobwright.config as config
-
-    _conn, _db, li_url, _resume = linkedin_db
-    monkeypatch.setattr(config, "load_blocked_sites", lambda: (set(), []))
-
-    where, params = launcher._ready_jobs_query(
-        7, config.DEFAULTS["max_apply_attempts"], include_apply_blocked=True
-    )
-    conn = _conn
-    rows = conn.execute(f"SELECT url, site FROM jobs WHERE {where}", params).fetchall()
-    assert not any("linkedin" in (r["site"] or "").lower() for r in rows)
-    assert not any("linkedin.com" in (r["url"] or "") for r in rows)
-
-    claimed = launcher.acquire_job(min_score=7)
-    assert claimed is None
-
-    claimed_target = launcher.acquire_job(target_url=li_url, min_score=7)
-    assert claimed_target is None
-
-
 def test_apply_blocked_judges_by_application_url():
     from jobwright.config import is_apply_blocked_job
 

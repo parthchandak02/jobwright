@@ -1,4 +1,4 @@
-"""Pipeline run triggers, SSE logs, gated apply, and a durable run registry."""
+"""Pipeline run triggers, SSE logs, and a durable run registry."""
 
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ from jobwright import config
 from jobwright.database import get_connection
 from jobwright.run_registry import load_registry as _load_registry
 from jobwright.run_registry import upsert_registry as _upsert_registry
-from jobwright.users import is_apply_enabled
 from jobwright.web.session import current_user_id
 from jobwright.web.txguard import TxGuardRoute
 
@@ -50,13 +49,6 @@ class RunBody(BaseModel):
     stages: list[str] = Field(default_factory=list)
     min_score: int = 7
     workers: int = 2
-
-
-class ApplyBody(BaseModel):
-    url: str | None = None
-    dry_run: bool = True
-    confirm: bool = False
-    limit: int = 1
 
 
 # ---------------------------------------------------------------------------
@@ -478,49 +470,10 @@ async def stream_run(run_id: str, request: Request) -> StreamingResponse:
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
 
-@router.post("/apply")
-def apply_job(body: ApplyBody, request: Request) -> dict:
-    """Gated apply: dry-run by default; live requires confirm + apply_enabled."""
-    user_id = _user_id(request)
-    live = not body.dry_run
-    if live:
-        if not body.confirm:
-            raise HTTPException(400, "Live apply requires confirm=true")
-        if not is_apply_enabled(user_id):
-            raise HTTPException(403, f"apply_enabled is false for user {user_id}")
-        from jobwright.users import get_user
-
-        via = getattr(get_user(user_id), "apply_via", "connector")
-        if via != "server":
-            raise HTTPException(403, f"This profile applies through {'its own Claude' if via == 'connector' else 'nobody'} "
-                                     f"(apply_via: {via}); the server runner is off for it.")
-
-    args = ["apply", "-w", "1", "--limit", str(max(1, body.limit))]
-    if body.dry_run:
-        args.append("--dry-run")
-    else:
-        args.append("--live")
-    if body.url:
-        args.extend(["--url", body.url])
-
-    handle = spawn_logged_run(
-        args=args,
-        user_id=user_id,
-        stages=["apply"],
-        log_name="web_apply",
-        kind="apply",
-    )
-    return {
-        **handle,
-        "dry_run": body.dry_run,
-        "url": body.url,
-    }
-
-
 @router.post("/jobs/{url:path}/applied")
 def mark_applied(url: str) -> dict:
-    """Mark a job applied without running the browser agent."""
-    from jobwright.apply.launcher import mark_job
+    """Mark a job applied by hand."""
+    from jobwright.database import advance_funnel
     from jobwright.web.routers.board import _row_to_card
 
     url = resolve_job_key(url)
@@ -528,6 +481,11 @@ def mark_applied(url: str) -> dict:
     exists = conn.execute("SELECT 1 FROM jobs WHERE url = ?", (url,)).fetchone()
     if not exists:
         raise HTTPException(404, "Job not found")
-    mark_job(url, "applied")
+    conn.execute(
+        "UPDATE jobs SET apply_status = 'applied', applied_at = ?, apply_error = NULL, agent_id = NULL WHERE url = ?",
+        (datetime.now(UTC).isoformat(), url),
+    )
+    advance_funnel(url, "applied", "human", note="mark-applied", applied_manually=True, conn=conn)
+    conn.commit()
     row = conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
     return _row_to_card(row)

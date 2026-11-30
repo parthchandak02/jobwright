@@ -106,7 +106,6 @@ def _hermetic(tmp_path_factory, monkeypatch):
     def _no_anthropic(*_a, **_k):
         raise AssertionError("tests must not call the Anthropic API; pass a fake client")
 
-    monkeypatch.setattr("jobwright.apply.agent.make_client", _no_anthropic)
     monkeypatch.setattr("jobwright.llm._make_anthropic_client", _no_anthropic)
 
     users_root = sandbox / "users"

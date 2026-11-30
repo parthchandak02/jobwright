@@ -43,7 +43,7 @@ console = Console()
 STAGE_ORDER = ("discover", "enrich", "score", "portfolio", "tailor", "cover", "pdf", "docx", "connect")
 
 STAGE_META: dict[str, dict] = {
-    "discover": {"desc": "Job discovery (job boards incl. LinkedIn, Workday, impact boards; smart extract in full mode)"},
+    "discover": {"desc": "Job discovery (job boards incl. LinkedIn, impact boards; Workday with DISCOVER_WORKDAY=1; smart extract in full mode)"},
     "enrich":   {"desc": "Detail enrichment (full descriptions + apply URLs)"},
     "score":    {"desc": "Match scoring (criteria + past ratings, 1-10 with hard gates)"},
     "portfolio": {"desc": "Portfolio project selection per job"},
@@ -141,7 +141,7 @@ def _run_discover(workers: int = 1) -> dict:
     """Stage: Job discovery — JobSpy, Workday, and (full mode) smart-extract.
 
     DISCOVER_MODE env:
-      fast (default) — JobSpy + Workday tier-1 only; skip smart-extract
+      fast (default): JobSpy (+ Workday tier-1 when DISCOVER_WORKDAY=1); skip smart-extract
       full — all configured queries + smart-extract
 
     ``sources`` records every source's {new, errors, rate_limited, status}
@@ -183,9 +183,10 @@ def _run_discover(workers: int = 1) -> dict:
         stats["jobspy"] = f"error: {e}"
         sources["jobspy"] = _source_health(0, 1, status=f"error: {e}"[:200])
 
-    skip_workday = os.environ.get("DISCOVER_WORKDAY", "1").strip().lower() in ("0", "false", "no")
+    # Workday is off by default (Nov 2026: ~650 errors a day, 0 jobs found). DISCOVER_WORKDAY=1 turns it on.
+    skip_workday = os.environ.get("DISCOVER_WORKDAY", "0").strip().lower() not in ("1", "true", "yes", "on")
     if skip_workday:
-        console.print("  [dim]Workday skipped (DISCOVER_WORKDAY=0)[/dim]")
+        console.print("  [dim]Workday off (set DISCOVER_WORKDAY=1 to turn it on)[/dim]")
         stats["workday"] = "skipped"
     else:
         # Workday corporate scraper

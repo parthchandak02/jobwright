@@ -391,7 +391,7 @@ def test_dashboard_lists_and_revokes_connected_claudes(world):
 
 
 def test_apply_via_setting(world):
-    assert world.put("/api/connector/settings", json={"apply_via": "server"}, headers=access(ALEX)).status_code == 403
+    assert world.put("/api/connector/settings", json={"apply_via": "server"}, headers=access(ALEX)).status_code == 422
     assert world.put("/api/connector/settings", json={"apply_via": "off"},
                      headers=access(ALEX)).json()["apply_via"] == "off"
     assert users_mod.get_user("alex").apply_via == "off"
@@ -536,8 +536,6 @@ def test_start_application_refusals(world, monkeypatch):
     assert "already applied" in refused(world, t, "start_application", {"job_id": dup})
     users_mod.update_user("alex", apply_via="off")
     assert "turned off" in refused(world, t, "start_application", {"job_id": jid})
-    users_mod.update_user("alex", apply_via="server")
-    assert "server runner" in refused(world, t, "start_application", {"job_id": jid})
     users_mod.update_user("alex", apply_via="connector", apply_paused=True, apply_paused_reason="2 failures")
     assert "2 failures" in refused(world, t, "start_application", {"job_id": jid})
     users_mod.update_user("alex", apply_paused=False, apply_daily_cap=1)
@@ -656,31 +654,25 @@ def test_picks_claimed_by_the_connector_and_veto_window(world):
     ok(world, t, "start_application", {"job_id": c})
 
 
-def test_server_runner_is_off_for_connector_profiles(world):
-    users_mod.update_user("alex", apply_enabled=True)
+def test_profile_gate_follows_apply_via(world):
+    users_mod.update_user("alex", apply_enabled=False)
     with config.user_context("alex"):
-        gate = safety.check_profile("alex", live=True)
-        assert any("own Claude" in r for r in gate.reasons)
-        assert safety.check_profile("alex", live=True, channel="connector").ok
-        users_mod.update_user("alex", apply_via="server")
-        assert safety.check_profile("alex", live=True).ok
+        assert safety.check_profile("alex").ok
         users_mod.update_user("alex", apply_via="off")
-        assert any("turned off" in r for r in safety.check_profile("alex", live=True, channel="connector").reasons)
+        assert any("turned off" in r for r in safety.check_profile("alex").reasons)
         close_connection()
 
 
-def test_server_live_apply_entry_points_refuse_connector_profiles(world, monkeypatch):
+def test_server_runner_entry_points_are_gone(world, monkeypatch):
     from typer.testing import CliRunner
 
     from jobwright import cli
 
-    users_mod.update_user("alex", apply_enabled=True)
-    res = world.post("/api/apply", json={"dry_run": False, "confirm": True}, headers=access(ALEX))
-    assert res.status_code == 403 and "apply_via: connector" in res.json()["detail"]
+    assert world.post("/api/apply", json={"dry_run": False, "confirm": True}, headers=access(ALEX)).status_code in (
+        404, 405)
     monkeypatch.setattr(cli, "_bootstrap", lambda: None)
     monkeypatch.setattr("jobwright.config.get_active_user_id", lambda: "alex")
-    out = CliRunner().invoke(cli.app, ["apply", "--live"])
-    assert out.exit_code == 1 and "server runner is off" in out.output
+    assert CliRunner().invoke(cli.app, ["apply", "--live"]).exit_code != 0
 
 
 def test_move_job_outcomes_match_the_board(world):

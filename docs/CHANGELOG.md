@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (measure and trim, 2026-11-29)
+- The daily WhatsApp list asks "Heard back from Company?" 7, 14 and 21 days after applying (answers in the job panel: Interview, They said no, Nothing yet, and No response from day 21). The in_progress lane is shown as "Interviewing". Each pick shows "Ask First name (1st connection)" when a same-employer contact exists, and the job panel has a Warm intro with a copyable message and a Messaged tap. The list ranks by score, then posting age, and drops postings older than 10 days unless there is a warm contact. brief-report fails after 1 day with nothing sent and adds a 7-day use line. Workday discovery is off by default (`DISCOVER_WORKDAY=1`). New `jobwright metrics`.
+
+### Removed (measure and trim, 2026-11-29)
+- The server-side apply runner (never sent a real application; people apply with their own Claude), `apply --live` / `apply due` / `apply auto`, `apply_via: server`, the `apply` extra and `cursor-sdk`; the Match quality and "Rate a few jobs" pages and the board banner; Admin AI usage, run now, test message and per-person cutoff / list size / review-first / weekly / follow-up controls. `jobwright eval` and the weekly eval cron stay.
+
 ### Fixed (silent brief failures, 2026-11-29)
 - **A 0600 profile.json silenced a daily list for 15 days.** Production runs the API as one user and the brief as another, sharing a setgid group dir with an ACL; `write_profile` chmod 0600 zeroed the ACL mask and the brief crashed in score and notify with PermissionError. Every writer of a per-user file the brief reads (`profile.json`, `searches.yaml`, resume uploads, `users.yaml`) now uses `config.write_text_atomic` (temp file + rename, mode 0660); privacy stays with the directory (`secure_dir`).
 - **Profile errors are loud.** `load_profile` (and so notify and scoring) raises `ProfileUnreadableError` naming the file and the OS or JSON error; only a missing file means defaults. `jobwright notify` writes `notify_failed <ExceptionType: message>` for any exception, so the report sees it. Preflight has a blocking `inputs_readable` check (profile, searches, resume) that names the path.

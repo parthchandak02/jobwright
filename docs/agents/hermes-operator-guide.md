@@ -79,7 +79,7 @@ export JOBWRIGHT_DIR="${JOBWRIGHT_USERS_ROOT}/${USER_ID}"
 | User: "prepare <job>" | On-demand material generation for the approved job: `jobwright --user $USER_ID run tailor cover docx` (or dashboard Auto Tailor). No command parser — the agent interprets it. |
 | Operator check: scoreboard | `jobwright --user $USER_ID briefstats --days 14` (precision@K per brief: advanced / shown) |
 | User: "this job is not a fit because ..." | Ask them to tap "Not for me" (with reasons) or rate it in the dashboard; each rating is a label the scorer learns from on the next run |
-| Operator check: scorer accuracy | `jobwright --user $USER_ID eval` (precision/recall at 6/7/8 on labeled jobs); dashboard `/quality` |
+| Operator check: scorer accuracy | `jobwright --user $USER_ID eval` (precision/recall at 6/7/8 on labeled jobs); weekly eval cron |
 | User changes what they want | Dashboard Profile → Match rules, or `jobwright --user $USER_ID criteria suggest --save` (review first), then `jobwright --user $USER_ID rescore --scope active` |
 
 Human gate (on for richa): the default brief pipeline stops before material
@@ -139,15 +139,11 @@ jobwright --user $USER_ID targets
 jobwright --user $USER_ID targets --merge-searches
 ```
 
-### F. Live apply (opt-in only)
+### F. Applying (the person's own Claude)
 
-Only if `apply_enabled: true` in registry. Apply is driven from the dashboard apply button (confirm gate) or an explicit manual command, never over WhatsApp or cron:
-
-```bash
-JOBWRIGHT_USER=$USER_ID jobwright --user $USER_ID apply --live --limit 1
-```
-
-Dry-run remains the default; `--live` is required to submit, and LinkedIn apply stays blocked in code.
+jobwright never submits applications itself. Each person's own Claude applies through the jobwright connector
+([claude-connector.md](claude-connector.md)); Hermes only posts the daily picks (`apply pick`), handles "skip"
+replies (`apply veto`) and answers (`apply provide`). LinkedIn apply stays blocked in code.
 
 ## Onboarding a new user
 
@@ -279,13 +275,12 @@ test -f ~/.hermes/skills/autonomous-ai-agents/pp-job-apply/SKILL.md && cat ~/.he
 - **Preview:** `JOBWRIGHT_HERMES_DRY_RUN=1 jobwright --user $USER_ID summary --dry-run`. Resend after a failure: `jobwright --user $USER_ID summary --force`.
 - **Install / repair the cron:** `jobwright ops install-crons` (edits in place, never duplicates; skips brief crons for profiles that haven't finished setup).
 - **Follow-ups:** a job in Applied with no stage change for `followup_days` (per user, default 10) and no recorded reply (`first_response_at`) is "follow-up due". It shows on the board card and job drawer; "Followed up" snoozes it for the same number of days, "No response" closes it (`close_reason: no_response`). Up to 3 due follow-ups are appended to the daily list and the weekly summary. If a user says "I followed up with <company>", open the job in the dashboard and tap **Followed up**.
-- **Costs:** admins see 30-day tokens and estimated cost per profile on `/admin` (`GET /api/admin/costs`). Set `JOBWRIGHT_LLM_PRICES` for dollar estimates.
 
 ## Safety (never break)
 
 1. No auto-apply from cron
 2. No LinkedIn job apply
-3. Live apply only from the dashboard apply button (confirm gate) or an explicit `jobwright apply --live`
+3. jobwright never submits an application itself: only the person's own Claude applies (connector)
 4. Registry `apply_enabled` defaults false
 5. Never commit user data or secrets
 6. Never send test WhatsApp messages to a real user's group (e.g. richa's). Test sends go only to a chat the owner picks; sandboxes use `JOBWRIGHT_HERMES_DRY_RUN=1`

@@ -8,13 +8,10 @@ import { SectionHeader } from '@/components/SectionHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Segmented } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   getConnector,
-  putApplyVia,
   revokeConnectedClaude,
-  type ApplyVia,
   type ConnectedClaude,
   type ConnectorStatus,
 } from '@/lib/api'
@@ -34,7 +31,7 @@ import {
   type GuideFlags,
   type GuideStepId,
 } from '@/lib/claudeGuide'
-import { APPLY_VIA_OPTIONS, describeClient } from '@/lib/connector'
+import { describeClient } from '@/lib/connector'
 import { useMe } from '@/lib/me'
 import { cn, errorMessage } from '@/lib/utils'
 
@@ -206,7 +203,6 @@ export function ClaudeTab() {
   const [flags, setFlags] = useState<GuideFlags>(() => readGuideFlags(userId))
   const [expanded, setExpanded] = useState<Partial<Record<GuideStepId, boolean>>>({})
   const [revoking, setRevoking] = useState<ConnectedClaude | null>(null)
-  const [saving, setSaving] = useState(false)
 
   const load = useCallback((quiet: boolean) => {
     getConnector()
@@ -240,18 +236,6 @@ export function ClaudeTab() {
     )
   }
 
-  async function chooseVia(next: ApplyVia) {
-    if (!data || next === data.apply_via) return
-    setSaving(true)
-    try {
-      setData(await putApplyVia(next))
-    } catch (e) {
-      toast.error(errorMessage(e))
-    } finally {
-      setSaving(false)
-    }
-  }
-
   function setFlag(flag: keyof GuideFlags, on: boolean) {
     writeGuideFlag(userId, flag, on)
     setFlags((f) => ({ ...f, [flag]: on }))
@@ -266,8 +250,6 @@ export function ClaudeTab() {
   const isOpen = (id: GuideStepId) => expanded[id] ?? id === current
   const toggle = (id: GuideStepId) => setExpanded((e) => ({ ...e, [id]: !isOpen(id) }))
 
-  const options = APPLY_VIA_OPTIONS.filter((o) => o.value !== 'server' || data.can_choose_server || data.apply_via === 'server')
-  const via = APPLY_VIA_OPTIONS.find((o) => o.value === data.apply_via)
   const pick = data.daily_pick
   const picksAt = clockTime(pick.next_at)
   const applyAt = clockTime(pick.apply_at)
@@ -376,21 +358,16 @@ export function ClaudeTab() {
       ),
     },
     daily: {
-      summary:
-        data.apply_via === 'server'
-          ? 'jobwright applies for you, so there’s nothing to set up.'
-          : flags.daily
-            ? applyAt
-              ? `Your Claude applies after ${applyAt}`
-              : 'Set up'
-            : 'Your Claude applies to your daily picks by itself.',
+      summary: flags.daily
+        ? applyAt
+          ? `Your Claude applies after ${applyAt}`
+          : 'Set up'
+        : 'Your Claude applies to your daily picks by itself.',
       body:
-        data.apply_via === 'server' ? (
-          <p>jobwright’s server applies for you, so you don’t need a scheduled task in Claude.</p>
-        ) : data.apply_via === 'off' ? (
+        data.apply_via === 'off' ? (
           <p>
-            Applying is turned off for you. To use it, choose <span className="text-foreground">My Claude</span> under
-            “Who sends applications” below.
+            Applying is turned off for you. To use it, turn on <span className="text-foreground">Auto-apply</span>{' '}
+            above.
           </p>
         ) : data.apply_paused ? (
           <p>Applying is paused for you right now. Ask your jobwright admin to turn it back on.</p>
@@ -504,30 +481,6 @@ export function ClaudeTab() {
       ) : (
         <p className="text-body text-muted-foreground">No Claude is connected yet.</p>
       )}
-
-      {data.can_choose_server ? (
-        <>
-      <SectionHeader as="h3" title="Who sends applications" help={via?.hint || undefined} />
-      <Segmented
-        aria-label="Who sends applications"
-        value={data.apply_via}
-        disabled={saving}
-        onValueChange={(v) => void chooseVia(v)}
-        options={options.map((o) => ({
-          value: o.value,
-          label: o.label,
-          disabled: o.value === 'server' && !data.can_choose_server,
-        }))}
-      />
-      {data.apply_via === 'connector' ? (
-        <p className="mt-3 text-caption text-muted-foreground">
-          {data.apply_enabled
-            ? 'Claude may press Submit on jobs that meet your minimum score. Everything else it fills, then you submit.'
-            : 'Claude fills each form and stops on the review page; you check it and press Submit yourself.'}
-        </p>
-      ) : null}
-        </>
-      ) : null}
 
       <ConfirmAction
         open={revoking !== null}

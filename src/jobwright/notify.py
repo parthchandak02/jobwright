@@ -47,7 +47,7 @@ from jobwright.database import (
     get_unnotified_prepare_jobs,
     job_id_for_url,
 )
-from jobwright.followups import format_followups
+from jobwright.followups import format_checkins, format_followups, mark_checkins_asked
 from jobwright.users import get_brief_top_n, get_human_gate, get_user, is_search_enabled
 from jobwright.whatsapp import bold, italic
 
@@ -157,6 +157,71 @@ def count_worth_a_look(conn=None, max_age_days: int | None = None, threshold: in
     )
 
 
+# Freshness (owner, 29 Nov 2026: applying early gets interviews): the list is
+# ordered by score, then posting age, and leaves out postings older than this
+# unless the person has a warm contact there.
+MAX_POSTING_AGE_DAYS = 10
+
+
+def posting_age_days(job: dict, today: date | None = None) -> int:
+    """Days since the board's posting date, else since jobwright found the job (0 if neither)."""
+    today = today or datetime.now().astimezone().date()
+    posted = str(job.get("date_posted") or "")[:10]
+    try:
+        day = date.fromisoformat(posted)
+    except ValueError:
+        try:
+            day = datetime.fromisoformat(str(job.get("discovered_at") or "")).astimezone().date()
+        except ValueError:
+            return 0
+    return max((today - day).days, 0)
+
+
+def order_by_freshness(jobs: list[dict], warm: dict[str, dict], today: date | None = None) -> list[dict]:
+    """Drop postings older than MAX_POSTING_AGE_DAYS (kept with a warm contact), then sort by
+    score and posting age. Stable, so the incoming order (likeness to past applications) breaks ties."""
+    kept = [j for j in jobs if j.get("url") in warm or posting_age_days(j, today) <= MAX_POSTING_AGE_DAYS]
+
+    def key(j: dict) -> tuple[int, int]:
+        try:
+            score = int(j.get("fit_score") or 0)
+        except (TypeError, ValueError):
+            score = 0
+        return (-score, posting_age_days(j, today))
+
+    return sorted(kept, key=key)
+
+
+def _with_posting_dates(conn, jobs: list[dict]) -> list[dict]:
+    """Fill date_posted / discovered_at from the DB for candidates that lack them (prepare fallback)."""
+    missing = [j["url"] for j in jobs if j.get("url") and "discovered_at" not in j]
+    if not missing:
+        return jobs
+    marks = ", ".join("?" for _ in missing)
+    found = {r[0]: (r[1], r[2]) for r in conn.execute(
+        f"SELECT url, date_posted, discovered_at FROM jobs WHERE url IN ({marks})", missing).fetchall()}
+    out = []
+    for j in jobs:
+        if j.get("url") in found:
+            posted, discovered = found[j["url"]]
+            j = {**j, "date_posted": j.get("date_posted") or posted, "discovered_at": discovered}
+        out.append(j)
+    return out
+
+
+def _warm_contacts() -> dict[str, dict]:
+    """Warm contact per job url; never breaks the list."""
+    from jobwright.network.warm import warm_contacts
+
+    try:
+        return warm_contacts()
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("warm contact lookup failed")
+        return {}
+
+
 DEFAULT_BASE_URL = "https://jobwright.parthchandak.info"
 MAX_FOLLOWUPS = 3
 
@@ -175,6 +240,19 @@ def followup_appendix(conn=None, limit: int = MAX_FOLLOWUPS) -> list[dict]:
         import logging
 
         logging.getLogger(__name__).exception("follow-up lookup failed")
+        return []
+
+
+def checkin_appendix(conn=None) -> list[dict]:
+    """Due outcome check-ins (at most MAX_CHECKINS); never breaks the notice."""
+    from jobwright.followups import due_checkins
+
+    try:
+        return due_checkins(conn)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception("check-in lookup failed")
         return []
 
 
@@ -197,12 +275,15 @@ def _posted_line(job: dict) -> str:
 
 
 def _job_lines(n: int, job: dict, base_url: str) -> list[str]:
-    """One numbered job card: bold title, company + match, location, posted date, dashboard link."""
+    """One numbered job card: bold title, company + match, location, posted date, dashboard link,
+    and "Ask <first name> (1st connection)" when the connect stage ranked a contact there."""
+    from jobwright.network.warm import ask_line
+
     score = job.get("fit_score")
     company = f"\U0001f3e2 {job.get('company') or 'Unknown company'}"
     if score is not None:
         company += f"  \u00b7  \u2b50 {score}/10 match"
-    return [
+    lines = [
         "",
         bold(f"{n}. {job.get('title') or 'Untitled role'}"),
         company,
@@ -210,6 +291,9 @@ def _job_lines(n: int, job: dict, base_url: str) -> list[str]:
         _posted_line(job),
         f"\U0001f517 {base_url}/jobs/{job_id_for_url(job.get('url') or '')}",
     ]
+    if job.get("warm_contact"):
+        lines.append(ask_line(job["warm_contact"]))
+    return lines
 
 
 def _header(count: int, what: str) -> str:
@@ -496,6 +580,20 @@ def _quiet_day_sent_today(today: str) -> bool:
         return False
 
 
+def quiet_day_dates() -> set[str]:
+    """Local dates a quiet-day note went out (``dates`` keeps the last 60; ``date`` is the newest)."""
+    try:
+        data = json.loads(_quiet_day_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    out = {str(d) for d in data.get("dates") or [] if d}
+    if data.get("date"):
+        out.add(str(data["date"]))
+    return out
+
+
 def quiet_day_stats(conn) -> tuple[int, int | None]:
     """(posts scored in the last 24h, best effective score among them)."""
     row = conn.execute(
@@ -526,6 +624,10 @@ def _run_quiet_day(conn, dry_run: bool, active: str | None, reason: str) -> dict
                     (midnight.astimezone(timezone.utc).isoformat(),)).fetchone():
         return {**base, "skipped": True, "reason": f"{reason}; a list already went out today"}
     message = build_quiet_day_message(*quiet_day_stats(conn))
+    checkins = checkin_appendix(conn)
+    if checkins:
+        message += "\n\n" + format_checkins(checkins, public_base_url())
+    base["checkins"] = len(checkins)
     if dry_run:
         return {**base, "skipped": False, "dry_run": True, "message": message, "quiet_day": True}
     user = get_user(active) if active else None
@@ -536,14 +638,23 @@ def _run_quiet_day(conn, dry_run: bool, active: str | None, reason: str) -> dict
     from jobwright.config import write_text_atomic
 
     path = _quiet_day_path()
-    write_text_atomic(path, json.dumps({"date": today, "at": datetime.now().astimezone().isoformat()}))
+    previous = path.read_text(encoding="utf-8") if path.exists() else None
+    dates = sorted(quiet_day_dates() | {today})[-60:]
+    write_text_atomic(path, json.dumps({"date": today, "at": datetime.now().astimezone().isoformat(),
+                                        "dates": dates}))
+    asked = [c["url"] for c in checkins]
     try:
         send_via_hermes(message, target)
     except SendUncertain:
+        mark_checkins_asked(asked, conn)
         raise  # may have arrived: keep the mark so it is not sent twice
     except Exception:
-        path.unlink(missing_ok=True)
+        if previous is None:
+            path.unlink(missing_ok=True)
+        else:
+            write_text_atomic(path, previous)
         raise
+    mark_checkins_asked(asked, conn)
     return {**base, "skipped": False, "message": message, "quiet_day": True}
 
 
@@ -615,21 +726,37 @@ def _run_notify(dry_run: bool = False, respect_pause: bool = True, run_healthy: 
 
         logging.getLogger(__name__).warning("rank_like_applied failed, keeping score order: %s", e)
 
+    # Score first, then the newest posting; old postings only with a warm contact.
+    warm = _warm_contacts()
+    jobs = order_by_freshness(_with_posting_dates(conn, jobs), warm)
+    jobs = [{**j, "warm_contact": warm[j["url"]]} if j.get("url") in warm else j for j in jobs]
+    if not jobs:
+        reason = f"no new matches posted in the last {MAX_POSTING_AGE_DAYS} days"
+        if respect_pause and run_healthy:
+            return _run_quiet_day(conn, dry_run, active, reason)
+        return {"sent": 0, "skipped": True, "reason": reason, "jobs": [], "threshold": threshold}
+
     top_n = get_brief_top_n(active)
     shown = jobs if top_n == 0 else jobs[:top_n]
     capped = top_n > 0 and len(jobs) > top_n
     shown_urls = [job["url"] for job in shown]
 
-    if human_gate:
-        message = build_review_notification(shown, base_url)
-    else:
-        message = build_notification(shown, base_url)
     worth = count_worth_a_look(conn) if human_gate else 0
-    if worth:
-        message += "\n\n" + worth_a_look_line(worth, base_url)
-    followups = followup_appendix(conn)
-    if followups:
-        message += "\n\n" + format_followups(followups, base_url)
+    checkins = checkin_appendix(conn)
+    asked = {c["url"] for c in checkins}
+    followups = [f for f in followup_appendix(conn) if f["url"] not in asked]
+
+    def compose(cards: list[dict]) -> str:
+        text = (build_review_notification if human_gate else build_notification)(cards, base_url)
+        if worth:
+            text += "\n\n" + worth_a_look_line(worth, base_url)
+        if checkins:
+            text += "\n\n" + format_checkins(checkins, base_url)
+        if followups:
+            text += "\n\n" + format_followups(followups, base_url)
+        return text
+
+    message = compose(shown)
 
     job_summaries = [
         {
@@ -651,6 +778,7 @@ def _run_notify(dry_run: bool = False, respect_pause: bool = True, run_healthy: 
             "capped": capped,
             "jobs": job_summaries,
             "followups": len(followups),
+            "checkins": len(checkins),
         }
 
     user = get_user(active) if active else None
@@ -673,20 +801,18 @@ def _run_notify(dry_run: bool = False, respect_pause: bool = True, run_healthy: 
         keep = set(claimed)
         shown = [job for job in shown if job["url"] in keep]
         shown_urls = claimed
-        message = (build_review_notification if human_gate else build_notification)(shown, base_url)
-        if worth:
-            message += "\n\n" + worth_a_look_line(worth, base_url)
-        if followups:
-            message += "\n\n" + format_followups(followups, base_url)
+        message = compose(shown)
         job_summaries = [s for s in job_summaries if s["job_id"] in {job_id_for_url(u) for u in claimed}]
     try:
         send_via_hermes(message, target)
     except SendUncertain as exc:
         record_uncertain(claimed, stamp, str(exc))
+        mark_checkins_asked(sorted(asked), conn)  # may have arrived: do not ask twice
         raise
     except Exception:
         release_claim(conn, claimed, stamp)
         raise
+    mark_checkins_asked(sorted(asked), conn)
     # Snapshot after a successful send so items never delivered are not counted
     # as precision data.
     record_brief_items(jobs, shown_urls)
@@ -700,4 +826,5 @@ def _run_notify(dry_run: bool = False, respect_pause: bool = True, run_healthy: 
         "capped": capped,
         "jobs": job_summaries,
         "followups": len(followups),
+        "checkins": len(checkins),
     }

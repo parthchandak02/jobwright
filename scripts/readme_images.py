@@ -337,15 +337,8 @@ def _person(uid, name, email, group, hour, **kw) -> dict:
         "schedule_label": f"Daily at {hour}:00 AM",
         "hour": hour,
         "minute": 0,
-        "notify_threshold": 7,
-        "recommended_threshold": 7,
-        "brief_top_n": 10,
-        "human_gate": True,
-        "weekly_summary": True,
-        "followup_days": 10,
         "search_enabled": True,
         "counts": {"new_7d": 48, "sent_7d": 31, "applied_total": 9, "open": 42, "backlog": 23, "followups_due": 1},
-        "cost_30d": {"tokens": 2_410_000, "cost_usd": 0.62},
         "hermes_status": "unchanged",
         "brief_cron": True,
         "error": None,
@@ -362,29 +355,15 @@ ADMIN_OVERVIEW = {
     "users": [
         _person("alex", PERSON, EMAIL, GROUP, 7),
         _person("sam", "Sam Chen", "sam@example.com", "Sam – Job Search", 6,
-                counts={"new_7d": 35, "sent_7d": 22, "applied_total": 4, "open": 30, "backlog": 12, "followups_due": 0},
-                cost_30d={"tokens": 1_720_000, "cost_usd": 0.44}),
+                counts={"new_7d": 35, "sent_7d": 22, "applied_total": 4, "open": 30, "backlog": 12, "followups_due": 0}),
         _person("jordan", "Jordan Patel", "jordan@example.com", "Jordan – Jobs", 8,
                 last_brief={"at": "2026-09-28T08:01:00", "notified": 0, "status": "skipped"},
                 health={"level": "warn", "lines": ["No new matches scored 7+ today"]},
-                counts={"new_7d": 19, "sent_7d": 8, "applied_total": 2, "open": 15, "backlog": 12, "followups_due": 2},
-                cost_30d={"tokens": 980_000, "cost_usd": 0.25}),
+                counts={"new_7d": 19, "sent_7d": 8, "applied_total": 2, "open": 15, "backlog": 12, "followups_due": 2}),
         _person("morgan", "Morgan Lee", "morgan@example.com", "Morgan – Daily list", 7, minute=30,
                 schedule="30 7 * * *", schedule_label="Daily at 7:30 AM",
-                counts={"new_7d": 27, "sent_7d": 17, "applied_total": 6, "open": 21, "backlog": 12, "followups_due": 0},
-                cost_30d={"tokens": 1_310_000, "cost_usd": 0.34}),
+                counts={"new_7d": 27, "sent_7d": 17, "applied_total": 6, "open": 21, "backlog": 12, "followups_due": 0}),
     ],
-}
-
-ADMIN_COSTS = {
-    "days": 30,
-    "users": [
-        {"user_id": u["user_id"], "name": u["name"], "prompt_tokens": u["cost_30d"]["tokens"] * 9 // 10,
-         "completion_tokens": u["cost_30d"]["tokens"] // 10, "total_tokens": u["cost_30d"]["tokens"],
-         "calls": u["cost_30d"]["tokens"] // 3000, "cost_usd": u["cost_30d"]["cost_usd"], "error": None}
-        for u in ADMIN_OVERVIEW["users"]
-    ],
-    "total": {"prompt_tokens": 5_778_000, "completion_tokens": 642_000, "total_tokens": 6_420_000, "calls": 2140, "cost_usd": 1.65},
 }
 
 CONNECTIONS = {
@@ -407,34 +386,6 @@ MATERIALS = {
         "most recently leading the design system at a B2B analytics company. Your staff role on the "
         "creative tools product is the kind of deep, craft-heavy work I want next."
     ),
-}
-
-def _metrics(threshold: int, tp: int, fp: int, fn: int) -> dict:
-    p, r = tp / (tp + fp), tp / (tp + fn)
-    return {"threshold": threshold, "predicted_pos": tp + fp, "tp": tp, "fp": fp, "fn": fn,
-            "precision": p, "recall": r, "f05": 1.25 * p * r / (0.25 * p + r)}
-
-
-QUALITY = {
-    "labels_total": 34,
-    "labels_30d": 21,
-    "eval_set": {"size": 34, "relevant": 14},
-    "notified_30d": 58,
-    "notified_advanced_30d": 11,
-    "latest_eval": {
-        "run_id": "demo",
-        "at": "2026-09-27T17:00:00",
-        "prompt_version": "v2",
-        "config": {"n": 34, "positives": 14},
-        "metrics": {"6": _metrics(6, 12, 5, 2), "7": _metrics(7, 10, 2, 4)},
-        "metrics_explicit": {"6": _metrics(6, 12, 5, 2), "7": _metrics(7, 10, 2, 4)},
-        "baseline": {"7": _metrics(7, 8, 5, 6)},
-        "baseline_explicit": {"7": _metrics(7, 8, 5, 6)},
-        "errors": 0,
-    },
-    "recommended_threshold": {"threshold": 6, "meets_bar": True, "min_precision": 0.7,
-                              "precision": 12 / 17, "recall": 12 / 14, "current": 7},
-    "usage_30d": [],
 }
 
 DRAFT = {"profile": PROFILE_JSON, "criteria": CRITERIA, "searches": {k: SEARCHES[k] for k in ("queries", "locations", "boards", "min_salary")}}
@@ -544,8 +495,6 @@ def api_response(method: str, path: str, state: dict, body: dict | None = None):
     if path == "/api/notify/preview":
         return {"sent": 0, "skipped": False, "dry_run": True, "message": whatsapp_message(),
                 "jobs": [{"job_id": j["job_id"], "title": j["title"], "company": j["company"]} for j in NOTIFY_JOBS]}
-    if path == "/api/onboarding/calibration":
-        return {"ready": True, "scored_count": 40, "rated_count": 12, "target": 10, "jobs": []}
     if path == "/api/onboarding/status":
         done = state.get("setup_complete", True)
         steps = {"resume": True, "profile": done, "criteria": done, "searches": done, "cover_letters": done,
@@ -555,15 +504,11 @@ def api_response(method: str, path: str, state: dict, body: dict | None = None):
         return DRAFT
     if path == "/api/runs":
         return {"runs": []}
-    if path == "/api/quality":
-        return QUALITY
     if path == "/api/admin/overview":
         if state.get("paused"):
             users = [{**u, "search_enabled": False} if i == 0 else u for i, u in enumerate(ADMIN_OVERVIEW["users"])]
             return {**ADMIN_OVERVIEW, "users": users}
         return ADMIN_OVERVIEW
-    if path.startswith("/api/admin/costs"):
-        return ADMIN_COSTS
     if path == "/api/admin/settings":
         return {"admins": [EMAIL], "ops_target": ADMIN_OVERVIEW["settings"]["ops_target"]}
     if path == "/api/tailor/defaults":
@@ -803,7 +748,6 @@ def main() -> int:
         shot({"admin": False, "setup_complete": False}, "/welcome", "welcome.png", to_fit)
         shot(member, "/profile?tab=whatsapp", "settings-daily-list.png")
         shot(admin, "/admin", "admin.png")
-        shot(member, "/quality", "match-quality.png")
 
         def to_materials(page):
             heading = page.get_by_role("heading", name="Resume", exact=True)

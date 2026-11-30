@@ -300,7 +300,7 @@ export const STAGE_LABELS: Record<string, string> = {
   backlog: 'Backlog',
   prepare: 'Prepare',
   applied: 'Applied',
-  in_progress: 'In Progress',
+  in_progress: 'Interviewing',
   offer: 'Offer',
   closed: 'Closed',
 }
@@ -544,26 +544,6 @@ export function draftSetup(file: File | null, hints: DraftHints): Promise<Onboar
   return sendForm<OnboardingDraft>('/onboarding/draft', body, 'POST')
 }
 
-export type CalibrationJob = {
-  job_id: string
-  url: string
-  title: string
-  company: string | null
-  location: string | null
-  fit_score: number
-  reason: string
-}
-
-export type Calibration = {
-  ready: boolean
-  scored_count: number
-  rated_count: number
-  target: number
-  jobs: CalibrationJob[]
-}
-
-export const getCalibration = () => apiFetch<Calibration>('/onboarding/calibration')
-
 export function confirmSetup(draft: OnboardingDraft): Promise<OnboardingStatus> {
   return apiFetch('/onboarding/confirm', { method: 'POST', body: JSON.stringify(draft) })
 }
@@ -758,49 +738,6 @@ export function followUpJob(job: JobCard, action: 'followed_up' | 'no_response')
   return apiFetch<JobCard>(`${jobPath(job)}/followup`, { method: 'POST', body: JSON.stringify({ action }) })
 }
 
-export type EvalMetrics = {
-  threshold: number
-  predicted_pos: number
-  tp: number
-  fp: number
-  fn: number
-  precision: number
-  recall: number
-  f05: number
-}
-
-export type QualitySummary = {
-  labels_total: number
-  labels_30d: number
-  eval_set: { size: number; relevant: number }
-  notified_30d: number
-  notified_advanced_30d: number
-  latest_eval: null | {
-    run_id: string
-    at: string
-    prompt_version: string
-    config: Record<string, unknown>
-    metrics: Record<string, EvalMetrics>
-    metrics_explicit: Record<string, EvalMetrics>
-    baseline: Record<string, EvalMetrics>
-    baseline_explicit: Record<string, EvalMetrics>
-    errors: number
-  }
-  recommended_threshold: null | {
-    threshold: number
-    meets_bar: boolean
-    min_precision: number
-    precision: number
-    recall: number
-    current: number
-  }
-  usage_30d: { purpose: string; prompt_tokens: number; completion_tokens: number; cost_usd: number | null }[]
-}
-
-export const getQuality = () => apiFetch<QualitySummary>('/quality')
-export const startEval = () => apiFetch<RunHandle>('/quality/eval', { method: 'POST' })
-export const startRescore = () => apiFetch<RunHandle>('/quality/rescore', { method: 'POST' })
-
 export type AppStatus = {
   last_run: null | {
     started_at: string
@@ -829,15 +766,8 @@ export type AdminOverviewUser = {
   schedule_label: string
   hour: number | null
   minute: number | null
-  notify_threshold: number | null
-  recommended_threshold: number | null
-  brief_top_n: number
-  human_gate: boolean
-  weekly_summary: boolean
-  followup_days: number
   search_enabled: boolean
   counts: { new_7d: number; sent_7d: number; applied_total: number; open: number; backlog: number; followups_due: number }
-  cost_30d: { tokens: number; cost_usd: number | null }
   hermes_status: 'unchanged' | 'add' | 'update' | 'skipped' | null
   brief_cron: boolean | null
   error: string | null
@@ -860,11 +790,6 @@ export type AdminUserPatch = Partial<{
   hour: number
   minute: number
   schedule: string
-  notify_threshold: number
-  brief_top_n: number
-  human_gate: boolean
-  weekly_summary: boolean
-  followup_days: number
   search_enabled: boolean
 }>
 
@@ -877,37 +802,11 @@ export function patchAdminUser(userId: string, body: AdminUserPatch) {
   )
 }
 
-export function sendAdminTestMessage(userId: string) {
-  return apiFetch<{ sent: boolean; target: string }>(`/admin/users/${encodeURIComponent(userId)}/test-message`, {
-    method: 'POST',
-    body: '{}',
-  })
-}
-
-export function startAdminRun(userId: string) {
-  return apiFetch<RunHandle>(`/admin/users/${encodeURIComponent(userId)}/run`, { method: 'POST', body: '{}' })
-}
-
 export function deleteAdminUser(userId: string, deleteData = false) {
   return apiFetch(`/admin/users/${encodeURIComponent(userId)}?delete_data=${deleteData}`, { method: 'DELETE' })
 }
 
-export type UsageTotals = {
-  prompt_tokens: number
-  completion_tokens: number
-  total_tokens: number
-  calls: number
-  cost_usd: number | null
-}
-export type AdminCosts = {
-  days: number
-  users: (UsageTotals & { user_id: string; name: string; error: string | null })[]
-  total: UsageTotals
-}
-export const getAdminCosts = (days = 30) => apiFetch<AdminCosts>(`/admin/costs?days=${days}`)
-
 export type AdminSettings = { admins: string[]; ops_target: string; access_sync?: AccessSyncResult }
-export const getAdminSettings = () => apiFetch<AdminSettings>('/admin/settings')
 export function putAdminSettings(body: Partial<AdminSettings>) {
   return apiFetch<AdminSettings>('/admin/settings', { method: 'PUT', body: JSON.stringify(body) })
 }
@@ -952,12 +851,6 @@ export const applyHermesChannels = () =>
   apiFetch<HermesChannelsPlan>('/admin/hermes-channels/apply', { method: 'POST', body: '{}' })
 
 export const previewNotify = () => apiFetch<NotifyResponse & { dry_run?: boolean }>('/notify/preview')
-
-export const patchCutoff = (notify_threshold: number) =>
-  apiFetch<{ criteria: MatchCriteria; derived: boolean }>('/criteria', {
-    method: 'PATCH',
-    body: JSON.stringify({ notify_threshold }),
-  })
 
 // ---------------------------------------------------------------------------
 // Automatic applications: answer bank, human-in-the-loop requests, evidence
@@ -1014,7 +907,7 @@ export type ApplicationAnswers = {
   recent?: RecentAnswer[]
 }
 
-export type ApplyVia = 'connector' | 'server' | 'off'
+export type ApplyVia = 'connector' | 'off'
 
 export type ApplyStatus = {
   apply_enabled: boolean
@@ -1123,7 +1016,6 @@ export type ConnectorStatus = {
   apply_enabled: boolean
   apply_min_score: number
   apply_daily_cap: number
-  can_choose_server: boolean
   scopes: { scope: string; label: string }[]
   clients: ConnectedClaude[]
   /** Required application answers still empty. */
@@ -1171,3 +1063,36 @@ export const submissionScreenshotUrl = (id: number | string, name: string) =>
   `${API_BASE}/apply/submissions/${id}/screenshots/${encodeURIComponent(name)}`
 export const vetoPick = (id: number) =>
   apiFetch<{ picks: ApplyPick[] }>(`/apply/picks/${id}/veto`, { method: 'POST' })
+
+/** Outcome check-in and warm intro fields on a job card (board.py `_row_to_card`). */
+export type JobOutcomeFields = {
+  /** Applied 7+ days ago, no outcome, not answered in the last 7 days: ask "Heard back?". */
+  checkin_open?: boolean
+  /** Applied 21+ days ago: the check-in also offers "No response" (closes as ghosted). */
+  checkin_offer_no_response?: boolean
+  checkin_answer?: 'interview' | 'rejected' | 'nothing_yet' | 'no_response' | null
+  checkin_answered_at?: string | null
+  contact_messaged_at?: string | null
+}
+
+export type CheckinAnswer = 'interview' | 'rejected' | 'nothing_yet' | 'no_response'
+
+export function checkinJob(job: JobCard, answer: CheckinAnswer) {
+  return apiFetch<JobCard>(`${jobPath(job)}/checkin`, { method: 'POST', body: JSON.stringify({ answer }) })
+}
+
+/** Best ranked 1st-degree contact for a job, with a ready message (connections endpoint `warm_intro`). */
+export type WarmIntro = {
+  first_name: string
+  name: string
+  position: string | null
+  company: string | null
+  relation: string
+  url: string | null
+  draft: string
+  messaged_at: string | null
+}
+
+export function markContactMessaged(job: JobCard, undo = false) {
+  return apiFetch<JobCard>(`${jobPath(job)}/contact-messaged`, { method: 'POST', body: JSON.stringify({ undo }) })
+}

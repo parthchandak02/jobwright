@@ -12,7 +12,6 @@ import App from './App'
 import './index.css'
 
 const WelcomePage = lazy(() => import('@/pages/WelcomePage').then((m) => ({ default: m.WelcomePage })))
-const CalibrationPage = lazy(() => import('@/pages/CalibrationPage').then((m) => ({ default: m.CalibrationPage })))
 
 function Lazy({ children }: { children: ReactNode }) {
   return (
@@ -42,17 +41,8 @@ function AppRoutes() {
             </Lazy>
           }
         />
-        <Route
-          path="/welcome/rate"
-          element={
-            <Lazy>
-              <CalibrationPage />
-            </Lazy>
-          }
-        />
         <Route path="/" element={<App />} />
         <Route path="/profile" element={<App />} />
-        <Route path="/quality" element={<App />} />
         <Route path="/admin" element={<App />} />
         <Route path="/review" element={<App />} />
         <Route path="/jobs/:jobId" element={<App />} />

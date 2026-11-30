@@ -165,24 +165,3 @@ def test_derived_criteria_include_company_types():
     c = derive_criteria({"job_preferences": {"company_types": "Foundations; open to NY/LA and US remote"}})
     assert "open to NY/LA and US remote" in c.nice_to_haves
     assert "open to NY/LA and US remote" in render_criteria(c)
-
-
-def test_quality_api_reports_recommended_threshold(tmp_path, monkeypatch):
-    import jobwright.config as cfg
-    from jobwright.database import close_connection, init_db
-    from jobwright.web.routers import quality
-
-    cfg.set_app_dir(tmp_path)
-    init_db(tmp_path / "jobwright.db")
-    cfg.LOG_DIR.mkdir(parents=True, exist_ok=True)
-    items = _rows([(9, 1), (8, 1), (7, 1), (6, 1), (6, 0), (3, 0)])
-    (cfg.LOG_DIR / "eval_20260927_000000_eval-x.json").write_text(json.dumps(
-        {"run_id": "eval-x", "at": "2026-09-27T00:00:00+00:00", "config": {"limit": 0}, "items": items}
-    ))
-    monkeypatch.setattr(quality, "current_user_id", lambda request: "default")
-    try:
-        body = quality.quality(None)
-    finally:
-        close_connection(tmp_path / "jobwright.db")
-    rec = body["recommended_threshold"]
-    assert rec["threshold"] == 7 and rec["meets_bar"] and rec["current"] == 7

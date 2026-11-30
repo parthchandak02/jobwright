@@ -1,4 +1,4 @@
-"""Admin: profiles, logins, operator alerts, watchdog."""
+"""Admin: profiles (login emails, WhatsApp chat, send time, search pause), Access sync, ops health."""
 
 from __future__ import annotations
 
@@ -64,78 +64,10 @@ def users(request: Request) -> dict:
     }
 
 
-def _usage_rows(conn, days: int) -> list:
-    return conn.execute(
-        "SELECT model, SUM(prompt_tokens), SUM(completion_tokens), SUM(cost_usd), COUNT(cost_usd), COUNT(*), "
-        "SUM(COALESCE(cached_tokens, 0)) "
-        "FROM llm_usage WHERE at >= ? GROUP BY model",
-        ((datetime.now(UTC) - timedelta(days=days)).isoformat(),),
-    ).fetchall()
-
-
-def _sum_usage(out: dict[str, Any], rows: list) -> dict[str, Any]:
-    from jobwright.llm import estimate_cost
-
-    cost: float | None = None
-    for model, prompt, completion, stored, priced_rows, n, cached in rows:
-        prompt, completion = int(prompt or 0), int(completion or 0)
-        out["calls"] += int(n)
-        out["prompt_tokens"] += prompt
-        out["completion_tokens"] += completion
-        estimate = estimate_cost(model or "", prompt, completion, int(cached or 0))
-        value = estimate if estimate is not None else stored
-        if value is not None:
-            cost = (cost or 0.0) + float(value)
-    out["total_tokens"] = out["prompt_tokens"] + out["completion_tokens"]
-    out["cost_usd"] = round(cost, 4) if cost is not None else None
-    return out
-
-
-def _empty_usage(user) -> dict[str, Any]:
-    return {
-        "user_id": user.user_id, "name": user.name or user.user_id, "calls": 0,
-        "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": None, "error": None,
-    }
-
-
 def _open_ro(db: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
     conn.row_factory = sqlite3.Row
     return conn
-
-
-def _user_usage(user, days: int) -> dict[str, Any]:
-    """Token use and estimated cost from one profile's llm_usage (read-only)."""
-    out = _empty_usage(user)
-    db = user.resolve_data_dir() / "jobwright.db"
-    if not db.exists():
-        return out
-    try:
-        conn = _open_ro(db)
-        try:
-            rows = _usage_rows(conn, days)
-        finally:
-            conn.close()
-    except sqlite3.Error as exc:
-        out["error"] = "no usage table" if "no such table" in str(exc) else str(exc)
-        return out
-    return _sum_usage(out, rows)
-
-
-@router.get("/costs")
-def costs(request: Request, days: int = 30) -> dict:
-    require_admin(request)
-    days = max(1, min(days, 365))
-    rows = [_user_usage(u, days) for u in list_users()]
-    priced = [r["cost_usd"] for r in rows if r["cost_usd"] is not None]
-    total = {
-        "prompt_tokens": sum(r["prompt_tokens"] for r in rows),
-        "completion_tokens": sum(r["completion_tokens"] for r in rows),
-        "total_tokens": sum(r["total_tokens"] for r in rows),
-        "calls": sum(r["calls"] for r in rows),
-        "cost_usd": round(sum(priced), 4) if priced else None,
-    }
-    return {"days": days, "users": rows, "total": total}
 
 
 OVERVIEW_TIMEOUT = 6.0
@@ -263,8 +195,6 @@ def _profile_fields(user) -> dict[str, Any]:
     """Per-profile data read inside that profile's context (one read-only DB open)."""
     from jobwright.onboarding import onboarding_status
     from jobwright.ops import read_health
-    from jobwright.scoring.criteria import load_criteria
-    from jobwright.web.routers.quality import _recommendation, latest_eval_report
 
     out: dict[str, Any] = {}
     with config.user_context(user.user_id):
@@ -273,19 +203,14 @@ def _profile_fields(user) -> dict[str, Any]:
         health = read_health() or {}
         out["health"] = {"level": health.get("level"), "lines": list(health.get("lines") or [])}
         out["last_brief"] = _last_brief(Path(config.APP_DIR))
-        out["notify_threshold"] = load_criteria(_read_profile_strict()).notify_threshold
-        report = latest_eval_report()
-        rec = _recommendation(report) if report else None
-        out["recommended_threshold"] = rec.get("threshold") if rec else None
+        _read_profile_strict()  # a broken profile.json shows up as this person's problem
         db = Path(config.DB_PATH)
         if db.exists():
             conn = _open_ro(db)
             try:
                 out["counts"] = _counts(conn, user.followup_days)
-                usage = _sum_usage(_empty_usage(user), _usage_rows(conn, 30))
             finally:
                 conn.close()
-            out["cost_30d"] = {"tokens": usage["total_tokens"], "cost_usd": usage["cost_usd"]}
     return out
 
 
@@ -317,12 +242,8 @@ def _overview_row(user, sources: dict[str, Any], hermes_status: dict[str, str]) 
         },
         "schedule": user.schedule, "schedule_label": describe_cron_schedule(user.schedule),
         "hour": hour, "minute": minute,
-        "notify_threshold": None, "recommended_threshold": None,
-        "brief_top_n": user.brief_top_n, "human_gate": user.human_gate,
-        "weekly_summary": user.weekly_summary, "followup_days": user.followup_days,
         "search_enabled": user.search_enabled,
         "counts": {"new_7d": 0, "sent_7d": 0, "applied_total": 0, "open": 0, "backlog": 0, "followups_due": 0},
-        "cost_30d": {"tokens": 0, "cost_usd": None},
         "hermes_status": hermes_status.get(user.user_id),
         "brief_cron": (find_cron_id(listing, brief_cron_name(user.user_id)) is not None)
         if isinstance(listing, str) else None,
@@ -383,16 +304,11 @@ class AdminUserPatch(BaseModel):
     schedule: str | None = None
     hour: int | None = None
     minute: int | None = None
-    notify_threshold: int | None = None
-    brief_top_n: int | None = None
-    human_gate: bool | None = None
-    weekly_summary: bool | None = None
-    followup_days: int | None = None
     search_enabled: bool | None = None
 
 
 def _registry_fields(user, body: AdminUserPatch) -> dict[str, Any]:
-    fields = body.model_dump(exclude_none=True, exclude={"hour", "minute", "schedule", "notify_threshold"})
+    fields = body.model_dump(exclude_none=True, exclude={"hour", "minute", "schedule"})
     if "name" in fields:
         fields["name"] = fields["name"].strip()
         if not fields["name"]:
@@ -402,10 +318,6 @@ def _registry_fields(user, body: AdminUserPatch) -> dict[str, Any]:
         if target and len(target) < 14:
             raise ValueError("WhatsApp chat id looks wrong.")
         fields["whatsapp_target"] = target
-    if "brief_top_n" in fields and not 0 <= fields["brief_top_n"] <= 100:
-        raise ValueError("brief_top_n must be between 0 (all) and 100.")
-    if "followup_days" in fields and not 1 <= fields["followup_days"] <= 90:
-        raise ValueError("followup_days must be between 1 and 90.")
     if (body.hour is None) != (body.minute is None):
         raise ValueError("Send hour and minute together.")
     if body.schedule is not None and body.hour is not None:
@@ -414,24 +326,7 @@ def _registry_fields(user, body: AdminUserPatch) -> dict[str, Any]:
         fields["schedule"] = validate_brief_schedule(body.schedule.strip())
     elif body.hour is not None:
         fields["schedule"] = apply_clock_to_cron(user.schedule, body.hour, body.minute)
-    if body.notify_threshold is not None and not 1 <= body.notify_threshold <= 10:
-        raise ValueError("notify_threshold must be between 1 and 10.")
     return fields
-
-
-def _store_notify_threshold(user_id: str, threshold: int) -> None:
-    from jobwright.web.routers.quality import write_profile
-
-    with config.user_context(user_id):
-        if not Path(config.PROFILE_PATH).exists():
-            raise ValueError("This profile has no profile.json yet (setup not finished).")
-        profile = _read_profile_strict()
-        criteria = profile.get("match_criteria")
-        if not isinstance(criteria, dict):
-            criteria = {}
-        criteria["notify_threshold"] = threshold
-        profile["match_criteria"] = criteria
-        write_profile(profile)
 
 
 def _is_set_up(user_id: str) -> bool:
@@ -457,13 +352,10 @@ def patch_user(user_id: str, body: AdminUserPatch, request: Request) -> dict:
         fields = _registry_fields(user, body)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    if not fields and body.notify_threshold is None:
+    if not fields:
         raise HTTPException(400, "Nothing to update")
     try:
-        if body.notify_threshold is not None:
-            _store_notify_threshold(user_id, body.notify_threshold)
-        if fields:
-            user = update_user(user_id, **fields)
+        user = update_user(user_id, **fields)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     access = cf_access.auto_sync() if "emails" in fields else None
@@ -476,35 +368,6 @@ def patch_user(user_id: str, body: AdminUserPatch, request: Request) -> dict:
             send_welcome_async(user_id)
     return {"user": _single_row(user_id), "access_sync": access, "cron": cron,
             "ok": True, "user_id": user_id, "emails": user.emails}
-
-
-@router.post("/users/{user_id}/test-message")
-def user_test_message(user_id: str, request: Request) -> dict:
-    require_admin(request)
-    from jobwright.whatsapp import send_test
-
-    user = get_user(user_id)
-    if user is None:
-        raise HTTPException(404, "Unknown profile")
-    target = _normalize_whatsapp_target(user.whatsapp_target)
-    if not target.startswith("whatsapp:") or len(target) < 14:
-        raise HTTPException(400, "This person has no WhatsApp chat set.")
-    try:
-        send_test(target, (user.name or "").split(" ")[0])
-    except RuntimeError as exc:
-        raise HTTPException(502, f"WhatsApp send failed: {exc}") from exc
-    return {"sent": True, "target": target}
-
-
-@router.post("/users/{user_id}/run")
-def user_run(user_id: str, request: Request) -> dict:
-    require_admin(request)
-    from jobwright.web.routers.runs import start_pipeline_run
-
-    if get_user(user_id) is None:
-        raise HTTPException(404, "Unknown profile")
-    with config.user_context(user_id):
-        return start_pipeline_run(user_id)
 
 
 @router.delete("/users/{user_id}")

@@ -511,17 +511,6 @@ class AnswerBank:
     def missing_attestations(self) -> list[AnswerSpec]:
         return [s for s in SPECS if s.attestation and s.required and self.get(s.key) is None]
 
-    def summary_for_prompt(self) -> str:
-        """Plain list for the agent prompt. Contains answers, never secrets."""
-        lines = []
-        for spec in SPECS:
-            value = self.get(spec.key)
-            tag = "ATTESTATION" if spec.attestation else "field"
-            lines.append(f"- {spec.key} [{tag}] {spec.label}: {value if value is not None else '(NOT SAVED)'}")
-        for entry in self.data["custom"].values():
-            lines.append(f"- custom [saved answer] {entry['question']}: {entry['value']}")
-        return "\n".join(lines)
-
     def answers_view(self) -> dict[str, dict]:
         """Every saved standard answer, ``{key: {value, source, updated_at, previous?}}``."""
         out: dict[str, dict] = {}
@@ -529,12 +518,6 @@ class AnswerBank:
             entry = self.entry(spec.key)
             if entry:
                 out[spec.key] = entry
-        return out
-
-    def as_filler_dict(self) -> dict:
-        """The ``answers`` dict the deterministic ATS fillers take (apply/ats/forms.py)."""
-        out: dict = {k: e["value"] for k, e in self.answers_view().items()}
-        out["questions"] = {e["question"]: e["value"] for e in self.data["custom"].values()}
         return out
 
     def recent_by_claude(self, days: int = RECENT_DAYS) -> list[dict]:

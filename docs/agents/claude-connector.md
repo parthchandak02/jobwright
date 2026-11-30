@@ -133,8 +133,8 @@ the US", "able to travel 20-30%".
 
 Refuse the claim: kill switch `JOBWRIGHT_APPLY_KILL`; `apply_via` not `connector`; `apply_paused`; daily cap
 (`apply_daily_cap`, counting sent today **plus open claims**); LinkedIn / `apply_blocked` sites; same posting
-applied before (`dedupe_key`, `applied_at`); employer cap (30 days); another client's live claim or the
-server runner on the job; a pick the person vetoed, or a planned pick still inside its veto window (unless
+applied before (`dedupe_key`, `applied_at`); employer cap (30 days); another client's live claim on the
+job; a pick the person vetoed, or a planned pick still inside its veto window (unless
 `person_confirmed`). Do not refuse, but make the person submit: `apply_enabled` off, or score below
 `apply_min_score`. Sites that need an account (`manual_ats`) get a note: the person signs in.
 
@@ -154,12 +154,10 @@ claimed pick back to planned. A claim with no result after 2 hours lapses to `ab
 
 ## Who applies: `apply_via`
 
-Per profile in `users.yaml` (`connector` default | `server` | `off`). Settings → Claude → "Who sends
-applications" (people choose My Claude / Nobody; only admins can pick jobwright's server). CLI:
-`jobwright users set <id> --apply-via connector|server|off`. With `connector` the server runner refuses live
-runs (`safety.check_profile(channel="server")`) and `apply due` leaves the picks for the person's Claude;
-`apply pick` still makes the daily picks (the WhatsApp message says "Your Claude may apply to these from
-<time> unless you reply skip").
+Per profile in `users.yaml` (`connector` default | `off`). Settings → Claude → Auto-apply switch. CLI:
+`jobwright users set <id> --apply-via connector|off`. A legacy `server` value reads as `off` (the server-side
+runner was removed on 2026-11-29). `apply pick` makes the daily picks (the WhatsApp message says "Your Claude
+may apply to these from <time> unless you reply skip").
 
 ## A scheduled daily apply
 

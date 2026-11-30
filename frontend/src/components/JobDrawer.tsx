@@ -1,7 +1,8 @@
 import { ApplyPlanCallout } from '@/components/drawer/ApplyPlanCallout'
 import { ApplyWithClaude } from '@/components/drawer/ApplyWithClaude'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { AlertCircle, ArrowLeft, ArrowRight, BellRing, CheckCircle2, CircleHelp, ExternalLink, ListChecks, Loader2, Sparkles, XCircle } from 'lucide-react'
+import { AlertCircle, ArrowLeft, ArrowRight, BellRing, CheckCircle2, CircleHelp, ExternalLink, ListChecks, Loader2, MessageCircleQuestion, Sparkles, XCircle } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ConnectionsPanel } from '@/components/ConnectionsPanel'
 import { DismissDialog, type DismissResult } from '@/components/DismissDialog'
@@ -25,6 +26,8 @@ import { JobHistory } from '@/components/drawer/JobHistory'
 import { JobNotes } from '@/components/drawer/JobNotes'
 import { JobQuestions } from '@/components/drawer/JobQuestions'
 import { MatchCard } from '@/components/drawer/MatchCard'
+import { CHECKIN_TOAST, checkinChoices, shouldShowCheckin } from '@/components/drawer/checkin'
+import { WarmIntro } from '@/components/drawer/WarmIntro'
 import { useJobDrawerData } from '@/components/drawer/useJobDrawerData'
 import { useJobNotes } from '@/components/drawer/useJobNotes'
 import { useAppliedPrompt } from '@/components/drawer/useAppliedPrompt'
@@ -33,7 +36,7 @@ import { shouldAutoStartPrepare } from '@/components/drawer/prepareAutoStart'
 import { usePrepareMaterials } from '@/components/drawer/usePrepareMaterials'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { followUpJob, moveJob, STAGE_LABELS, type JobCard } from '@/lib/api'
+import { checkinJob, followUpJob, moveJob, STAGE_LABELS, type CheckinAnswer, type JobCard, type JobOutcomeFields } from '@/lib/api'
 import { DOCK_QUERY } from '@/lib/jobPanel'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { cn, errorMessage } from '@/lib/utils'
@@ -68,6 +71,15 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
   const [busy, setBusy] = useState(false)
   const [dismissOpen, setDismissOpen] = useState(false)
   const appliedPrompt = useAppliedPrompt(job?.job_id, job?.funnel_stage)
+  const [searchParams] = useSearchParams()
+  const outcomeFields = (job ?? {}) as JobOutcomeFields
+  const askCheckin = shouldShowCheckin({
+    funnelStage: job?.funnel_stage,
+    outcome: job?.outcome,
+    checkinOpen: outcomeFields.checkin_open,
+    fromLink: searchParams.get('checkin') === '1',
+    answeredAt: outcomeFields.checkin_answered_at,
+  })
   /** The job she just marked applied or Not for me (and the lane it went to): shows "Next on the list". */
   const [stepNext, setStepNext] = useState<{ jobId: string; stage: 'applied' | 'closed' } | null>(null)
   useEffect(() => setStepNext(null), [jobKey])
@@ -123,6 +135,20 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
               }
             : undefined,
       })
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function doCheckin(answer: CheckinAnswer) {
+    if (!job) return
+    setBusy(true)
+    try {
+      setJob(await checkinJob(job, answer))
+      onChanged()
+      toast.success(CHECKIN_TOAST[answer])
     } catch (e) {
       toast.error(errorMessage(e))
     } finally {
@@ -242,7 +268,20 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
               onChanged()
             }}
           />
-          {job.followup_due ? (
+          {askCheckin ? (
+            <Callout
+              icon={MessageCircleQuestion}
+              tone="--stage-in-progress"
+              actions={checkinChoices(outcomeFields.checkin_offer_no_response).map((c) => (
+                <Button key={c.answer} variant={c.variant} disabled={busy} onClick={() => void doCheckin(c.answer)}>
+                  {c.label}
+                </Button>
+              ))}
+            >
+              Heard back from {job.company || 'them'}?
+            </Callout>
+          ) : null}
+          {job.followup_due && !askCheckin ? (
             <Callout
               icon={BellRing}
               tone="--stage-in-progress"
@@ -342,6 +381,17 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
         />
       )
       const applyWithClaude = beforeApplying ? <ApplyWithClaude job={job} /> : null
+      const warmIntro = closed ? null : (
+        <WarmIntro
+          job={job}
+          intro={connections?.warm_intro}
+          messagedAt={outcomeFields.contact_messaged_at}
+          onChanged={(updated) => {
+            setJob({ ...job, ...updated })
+            onChanged()
+          }}
+        />
+      )
       const contactDetails = beforeApplying ? <ContactDetails jobKey={job.job_id} personal={personal} /> : null
       const savedAnswers = shouldShowSavedAnswers(job.funnel_stage) ? (
         <SavedAnswers jobKey={job.job_id} data={answers} />
@@ -389,6 +439,7 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
               {summary}
               {details}
               {applyWithClaude}
+              {warmIntro}
               {contactDetails}
               {savedAnswers}
               {people}
@@ -408,6 +459,7 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
             {summary}
             {details}
             {applyWithClaude}
+            {warmIntro}
             {contactDetails}
             {savedAnswers}
             {descriptionSection()}

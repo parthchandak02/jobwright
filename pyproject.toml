@@ -31,8 +31,7 @@ dependencies = [
     "pyyaml>=6.0",
     "ruamel.yaml>=0.18",
     "pandas>=2.0",
-    "cursor-sdk>=0.1.0",
-    # Claude scoring provider (llm.py) and the apply agent; 2.x has output_config.
+    # Claude scoring provider (llm.py); 2.x has output_config.
     "anthropic>=2.6",
     ]
 
@@ -40,9 +39,6 @@ dependencies = [
 # httpx2: Starlette 1.6+ TestClient prefers it over httpx (avoids StarletteDeprecationWarning).
 dev = ["pytest>=7.0", "pytest-cov>=5.0", "ruff>=0.1", "httpx2>=2.16"]
 web = ["fastapi>=0.115", "uvicorn[standard]>=0.30", "python-multipart>=0.0.9", "pyjwt[crypto]>=2.8"]
-apply = [
-    "anthropic>=0.70",
-]
 connector = [
     "mcp>=2.3,<3",
 ]

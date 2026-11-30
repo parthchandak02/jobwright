@@ -126,8 +126,9 @@ class UserRecord:
     # brief (no discover/enrich/score/...; notify sends only due follow-ups).
     # Explicit runs (dashboard, `jobwright run <stages>`) still work.
     search_enabled: bool = True
-    # Automatic applications (jobwright apply auto). apply_enabled gates any
-    # live submit; the cap / min score / employer cap bound what auto picks.
+    # Applications through the person's own Claude (apply_via connector).
+    # apply_enabled lets their Claude press Submit itself; the cap / min score /
+    # employer cap bound what `apply pick` picks and what start_application allows.
     apply_daily_cap: int = 2
     apply_min_score: int = 8
     # Applications to one employer allowed within 30 days.
@@ -136,14 +137,13 @@ class UserRecord:
     # `jobwright --user <id> apply resume` clears it.
     apply_paused: bool = False
     apply_paused_reason: str = ""
-    # veto: post the day's picks and apply apply_veto_minutes later unless the
-    # person replies "skip <n>" / "skip all"; auto: apply right after picking.
+    # veto: post the day's picks; the person's Claude may apply apply_veto_minutes
+    # later unless the person replies "skip <n>" / "skip all"; auto: no veto window.
     apply_mode: str = "veto"
     apply_veto_minutes: int = 180
     # Who fills and sends applications: "connector" (default) = the person's
     # own Claude through the jobwright connector (docs/agents/claude-connector.md,
-    # ADR-009), "server" = the server-side runner (apply due / apply --live),
-    # "off" = nobody.
+    # ADR-009), "off" = nobody.
     apply_via: str = "connector"
 
     def resolve_data_dir(self) -> Path:
@@ -340,11 +340,13 @@ def _from_dict(raw: dict[str, Any]) -> UserRecord:
     )
 
 
-APPLY_VIA = ("connector", "server", "off")
+APPLY_VIA = ("connector", "off")
 
 
 def _apply_via(value: Any) -> str:
     v = str(value or "connector").strip().lower()
+    if v == "server":  # the server-side runner is gone; it never applied, so keep such a profile off
+        return "off"
     return v if v in APPLY_VIA else "connector"
 
 
@@ -485,7 +487,7 @@ def update_user(user_id: str, **fields: Any) -> UserRecord:
             if not 1 <= value <= 10:
                 raise ValueError("apply_min_score must be between 1 and 10")
         if key == "apply_via" and value not in APPLY_VIA:
-            raise ValueError("apply_via must be connector, server or off")
+            raise ValueError("apply_via must be connector or off")
         if key == "apply_mode" and value not in ("veto", "auto"):
             raise ValueError("apply_mode must be veto or auto")
         if key == "apply_veto_minutes":
@@ -511,21 +513,6 @@ def update_user(user_id: str, **fields: Any) -> UserRecord:
         ]
         save_registry(data)
     return user
-
-
-def is_apply_enabled(user_id: str | None = None) -> bool:
-    """Return whether live apply is enabled for a registry user.
-
-    If user_id is None (legacy single-user ~/.jobwright), apply is allowed
-    (backward compatible — gated only by APPLY_CONFIRMED).
-    """
-    if not user_id:
-        return True
-    user = get_user(user_id)
-    if user is None:
-        return False
-    return bool(user.apply_enabled)
-
 
 
 def get_human_gate(user_id: str | None = None) -> bool:

@@ -1,29 +1,23 @@
-"""Daily automatic applications with a veto window (``apply_picks`` table).
+"""Daily application picks with a veto window (``apply_picks`` table).
 
-Flow (``apply_mode: veto``, the default for the first weeks):
+The picks are the list the person's own Claude works through (``list_picks`` /
+``start_application`` in the jobwright connector, ``apply/connector.py``):
+``start_application`` turns a pick ``claimed`` and ``record_submission``
+closes it.
 
-1. ``pick``: after the brief, choose up to ``apply_daily_cap`` jobs scoring at
-   least ``apply_min_score`` from the board (Backlog / Prepare, not touched by
-   the person, never LinkedIn, never a vetoed or already-picked job, at most one
+1. ``pick`` (``jobwright --user <id> apply pick``, run by the Hermes pick
+   script): choose up to ``apply_daily_cap`` jobs scoring at least
+   ``apply_min_score`` from the board (Backlog / Prepare, not touched by the
+   person, never LinkedIn, never a vetoed or already-picked job, at most one
    per employer), store them as ``planned`` with ``apply_after = now +
-   apply_veto_minutes`` and post them to the person's WhatsApp group: "I'll
-   apply to these at 9:30 AM unless you reply skip <n> / skip all".
+   apply_veto_minutes`` (0 in ``apply_mode: auto``) and, in veto mode, post
+   them to the person's WhatsApp group.
 2. ``veto``: "skip 2" / "skip all" (the group's Hermes agent runs
    ``jobwright --user <id> apply veto --number 2`` / ``apply veto all``), the
-   dashboard button, or ``POST /api/apply/picks/{id}/veto``. Refused once
-   ``apply_after`` has passed.
-3. ``due``: applies every planned pick whose ``apply_after`` has passed
-   (tailoring materials first if missing), then posts "Applied today" with
-   the confirmation screenshots and evidence links.
+   dashboard button, ``veto_pick`` in the connector, or
+   ``POST /api/apply/picks/{id}/veto``. Refused once ``apply_after`` has passed.
 
-``apply_mode: auto`` applies right after picking (``apply auto`` = pick + due).
-
-With ``apply_via: connector`` (the default) the picks are the list the
-person's own Claude works through (``list_picks`` / ``start_application`` in
-the jobwright connector, ``apply/connector.py``): ``start_application`` turns
-a pick ``claimed`` and ``record_submission`` closes it; ``due`` leaves those
-profiles alone (the server runner is off for them).
-No cron is installed by this module; see docs/agents/auto-apply.md.
+No cron is installed by this module.
 """
 
 from __future__ import annotations
@@ -31,8 +25,6 @@ from __future__ import annotations
 import logging
 import os
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from typing import Callable
 
 from jobwright import config
 from jobwright.apply import safety
@@ -40,7 +32,6 @@ from jobwright.database import ANTI_CLOBBER_SQL, MANUAL_SOURCE_EXCLUSION_SQL, ge
 
 log = logging.getLogger(__name__)
 
-OPEN_PICK_STATUSES = ("planned", "running", "claimed")
 # A job picked once with these statuses is never picked again automatically.
 NO_REPICK_STATUSES = ("planned", "running", "claimed", "vetoed", "applied")
 
@@ -133,8 +124,7 @@ def pick(user_id: str | None, *, post: bool = True, now: datetime | None = None,
     """Choose today's picks and (veto mode) post them. Returns {picks, reasons}."""
     conn = conn or get_connection()
     user = _user(user_id)
-    channel = user.apply_via if user and user.apply_via in safety.CHANNELS else "server"
-    gate = safety.check_profile(user_id, live=True, channel=channel)
+    gate = safety.check_profile(user_id)
     if not gate.ok:
         return {"picks": [], "reasons": gate.reasons}
     room = user.apply_daily_cap - safety.live_submissions_today(conn) - _planned_today(conn)
@@ -158,7 +148,7 @@ def pick(user_id: str | None, *, post: bool = True, now: datetime | None = None,
         picks.append(get_pick(int(cur.lastrowid), conn))
     conn.commit()
     if post and user.apply_mode == "veto":
-        _send(user_id, render_picks_message(picks, connector=channel == "connector"))
+        _send(user_id, render_picks_message(picks))
     return {"picks": picks, "reasons": []}
 
 
@@ -184,15 +174,12 @@ def picks_for_job(job_url: str, conn=None) -> list[dict]:
         "SELECT * FROM apply_picks WHERE job_url = ? ORDER BY id DESC", (job_url,)).fetchall()]
 
 
-def render_picks_message(picks: list[dict], *, connector: bool = False) -> str:
+def render_picks_message(picks: list[dict]) -> str:
     from jobwright.whatsapp import bold, italic
 
     when = _clock(picks[0]["apply_after"])
-    if connector:
-        lines = [f"🤖 {bold('Picked for your Claude today')}",
-                 f"Your Claude may apply to these from {when} unless you reply:"]
-    else:
-        lines = [f"🤖 {bold('Applying for you today')}", f"I'll apply to these at {when} unless you reply:"]
+    lines = [f"🤖 {bold('Picked for your Claude today')}",
+             f"Your Claude may apply to these from {when} unless you reply:"]
     lines.append(italic("skip <number>") + " or " + italic("skip all"))
     lines.append("")
     base = _dashboard_url()
@@ -258,174 +245,8 @@ def veto(target: str | int, *, by: str = "cli", number: bool = False, now: datet
 
 
 # ---------------------------------------------------------------------------
-# Due: apply
+# WhatsApp
 # ---------------------------------------------------------------------------
-
-
-def _job_label(job: dict) -> str:
-    """Short 'Title at Company' (or URL) for logs and pick notes."""
-    title = (job.get("title") or "").strip()
-    company = (job.get("company") or "").strip()
-    if title and company:
-        return f"{title} at {company}"
-    return title or company or (job.get("url") or "job")[:80]
-
-
-def ensure_materials(
-    job: dict, tailor_fn: Callable[[str], int] | None = None
-) -> tuple[dict | None, str | None]:
-    """Tailored resume + cover letter for the job (generated if missing).
-
-    Returns ``(job, None)`` when materials are ready, or ``(None, reason)`` with a
-    human-readable reason (and a warning log) when they are not.
-    """
-    if job.get("tailored_resume_path") and job.get("cover_letter_path"):
-        return job, None
-    url = job.get("url") or ""
-    label = _job_label(job)
-    if tailor_fn is None:
-        from jobwright.scoring.tailor import run_single_job_materials as tailor_fn  # noqa: N806
-    rc = tailor_fn(url)
-    row = get_connection().execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
-    if row is None:
-        reason = f"could not prepare resume/cover for {label}: job missing after tailor (rc={rc})"
-        log.warning("%s", reason)
-        return None, reason
-    if rc != 0:
-        reason = f"could not prepare resume/cover for {label}: tailor exited with code {rc}"
-        log.warning("%s (%s)", reason, url[:80])
-        return None, reason
-    if not row["tailored_resume_path"]:
-        reason = (
-            f"could not prepare resume/cover for {label}: "
-            "tailor reported success but resume path is empty"
-        )
-        log.warning("%s (%s)", reason, url[:80])
-        return None, reason
-    return dict(row), None
-
-
-def due(
-    user_id: str | None,
-    *,
-    now: datetime | None = None,
-    apply_fn: Callable[..., object] | None = None,
-    tailor_fn: Callable[[str], int] | None = None,
-    report: bool = True,
-    conn=None,
-) -> list[dict]:
-    """Apply every planned pick whose time has come. Returns the picks touched."""
-    from jobwright.apply.runner import apply_job
-
-    conn = conn or get_connection()
-    apply_fn = apply_fn or apply_job
-    now_s = _iso(now or _now())
-    rows = conn.execute(
-        "SELECT * FROM apply_picks WHERE status = 'planned' AND apply_after <= ? ORDER BY apply_after, id",
-        (now_s,),
-    ).fetchall()
-    done: list[dict] = []
-    for row in rows:
-        claimed = conn.execute("UPDATE apply_picks SET status = 'running' WHERE id = ? AND status = 'planned'",
-                               (row["id"],)).rowcount
-        conn.commit()
-        if not claimed:
-            continue
-        status, outcome, sub_id, note = "skipped", "skipped", None, None
-        gate = safety.check_profile(user_id, live=True)
-        if not gate.ok:
-            # Paused / killed / capped: keep it (and the rest) planned for later.
-            conn.execute("UPDATE apply_picks SET status = 'planned', note = ? WHERE id = ?",
-                         ("; ".join(gate.reasons)[:300], row["id"]))
-            conn.commit()
-            break
-        try:
-            job_row = conn.execute("SELECT * FROM jobs WHERE url = ?", (row["job_url"],)).fetchone()
-            if job_row is None:
-                note = "job no longer on the board"
-            else:
-                job, materials_err = ensure_materials(dict(job_row), tailor_fn)
-                if job is None:
-                    note = (materials_err or "could not prepare the resume and cover letter")[:300]
-                else:
-                    res = apply_fn(job, dry_run=False, user_id=user_id)
-                    outcome = getattr(res, "outcome", "failed")
-                    sub_id = getattr(res, "submission_id", None)
-                    note = "; ".join(getattr(res, "reasons", []) or []) or None
-                    status = ("applied" if outcome == "applied" else
-                              "skipped" if outcome in ("skipped", "needs_answer") else "failed")
-        except Exception as exc:  # noqa: BLE001
-            log.exception("pick %s failed", row["id"])
-            status, outcome, note = "failed", "error", str(exc)[:300]
-        conn.execute("UPDATE apply_picks SET status = ?, outcome = ?, submission_id = ?, note = ? WHERE id = ?",
-                     (status, outcome, sub_id, note, row["id"]))
-        conn.commit()
-        done.append(get_pick(row["id"], conn))
-    if report and done:
-        send_report(user_id, done, conn=conn)
-    return done
-
-
-def run_auto(user_id: str | None, *, post: bool = True, **kw) -> dict:
-    """``apply auto``: pick (veto mode posts and stops; auto mode applies now)."""
-    user = _user(user_id)
-    result = pick(user_id, post=post)
-    if user and user.apply_mode == "auto" and result["picks"]:
-        result["applied"] = due(user_id, **kw)
-    return result
-
-
-def dry_run_auto(user_id: str | None, *, limit: int | None = None, apply_fn=None, tailor_fn=None) -> list[dict]:
-    """Rehearsal: what ``auto`` would pick, run as dry runs now (no picks, no messages)."""
-    from jobwright.apply.runner import apply_job
-
-    user = _user(user_id)
-    cap = limit if limit is not None else (user.apply_daily_cap if user else 1)
-    out = []
-    for job in candidates(user_id, cap):
-        job, _materials_err = ensure_materials(job, tailor_fn)
-        if job is None:
-            continue
-        res = (apply_fn or apply_job)(job, dry_run=True, user_id=user_id)
-        out.append(res.as_dict() if hasattr(res, "as_dict") else dict(res))
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Report
-# ---------------------------------------------------------------------------
-
-_LABEL = {
-    "applied": "applied ✅",
-    "unverified": "sent, but no confirmation page seen ⚠️",
-    "needs_answer": "skipped: needs your answer ❓",
-    "captcha_timeout": "skipped: CAPTCHA not solved in time",
-    "expired": "posting closed",
-    "skipped": "skipped",
-    "failed": "failed",
-    "error": "failed",
-    "blocked": "blocked by the site",
-}
-
-
-def render_report(picks: list[dict], submissions: dict[int, dict]) -> str:
-    from jobwright.whatsapp import bold
-
-    base = _dashboard_url()
-    applied = sum(1 for p in picks if p.get("outcome") == "applied")
-    lines = [f"📬 {bold('Applied today')}: {applied} of {len(picks)}"]
-    for p in picks:
-        sub = submissions.get(p.get("submission_id") or -1) or {}
-        label = _LABEL.get(p.get("outcome") or "", p.get("outcome") or "")
-        lines.append(f"{p['number']}. {bold(p.get('title') or 'Job')} @ {p.get('company') or ''}: {label}")
-        if sub:
-            lines.append(f"   Evidence: {base}/apply/submissions/{sub['id']}")
-        if p.get("outcome") == "needs_answer" and sub.get("needs"):
-            for need in sub["needs"][:3]:
-                lines.append(f"   ❓ {need.get('prompt')}")
-        elif p.get("note") and p.get("outcome") not in ("applied",):
-            lines.append(f"   {p['note'][:160]}")
-    return "\n".join(lines)
 
 
 def _send(user_id: str | None, text: str) -> bool:
@@ -443,30 +264,3 @@ def _send(user_id: str | None, text: str) -> bool:
     except Exception as exc:  # noqa: BLE001
         log.warning("WhatsApp send failed: %s", exc)
         return False
-
-
-def media_enabled() -> bool:
-    return os.environ.get("JOBWRIGHT_HERMES_MEDIA", "on").strip().lower() not in ("0", "off", "false", "no")
-
-
-def send_report(user_id: str | None, picks: list[dict], conn=None) -> bool:
-    """Text report, then one screenshot per applied job (hermes ``MEDIA:<path>``)."""
-    from jobwright.apply.evidence import get_submission, submission_file
-
-    subs = {}
-    for p in picks:
-        if p.get("submission_id"):
-            s = get_submission(int(p["submission_id"]), conn)
-            if s:
-                subs[s["id"]] = s
-    ok = _send(user_id, render_report(picks, subs))
-    if ok and media_enabled():
-        for p in picks:
-            sid = p.get("submission_id")
-            if not sid or p.get("outcome") not in ("applied", "unverified"):
-                continue
-            path: Path | None = submission_file(int(sid), "confirmation", conn) or submission_file(
-                int(sid), "review", conn)
-            if path:
-                _send(user_id, f"{p.get('title') or 'Job'} @ {p.get('company') or ''} MEDIA:{path}")
-    return ok

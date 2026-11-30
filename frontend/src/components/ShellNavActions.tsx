@@ -1,4 +1,4 @@
-import { CircleUser, Gauge, Layers, MessagesSquare, Shield, type LucideIcon } from 'lucide-react'
+import { CircleUser, Layers, MessagesSquare, Shield, type LucideIcon } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { SidebarActionButton } from '@/components/SidebarActionButton'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -19,7 +19,6 @@ export type ShellLink = NavLinkShape & {
  */
 export const SHELL_LINKS: ShellLink[] = [
   { path: '/review', label: 'Quick review', tabLabel: 'Review', icon: Layers },
-  { path: '/quality', label: 'Match quality', tabLabel: 'Quality', icon: Gauge },
   { path: '/admin', label: 'Admin', tabLabel: 'Admin', icon: Shield, adminOnly: true },
   {
     path: '/profile',
@@ -27,7 +26,7 @@ export const SHELL_LINKS: ShellLink[] = [
     label: 'Use with Claude',
     tabLabel: 'Claude',
     icon: MessagesSquare,
-    // Phones keep at most 5 tabs (admins already have 5); Settings → Claude is one tap away there.
+    // Phones keep at most 5 tabs; if a page is added, this one drops first (Settings → Claude is one tap away).
     phoneOptional: true,
   },
   { path: '/profile', label: 'Profile & settings', tabLabel: 'Settings', icon: CircleUser },

@@ -408,6 +408,12 @@ def _migrate_v7_prepare_auto_started(conn: sqlite3.Connection) -> None:
     _add_column(conn, "jobs", "prepare_auto_started_at", "TEXT")
 
 
+def _migrate_v8_checkins_and_intros(conn: sqlite3.Connection) -> None:
+    """Outcome check-ins (followups.py) and the warm intro "Messaged" tap (network/warm.py)."""
+    for col in ("checkin_asked_at", "checkin_answered_at", "checkin_answer", "contact_messaged_at"):
+        _add_column(conn, "jobs", col, _ALL_COLUMNS[col])
+
+
 # (version, name, fn). Append only: never renumber, edit or remove a shipped step.
 MIGRATIONS: list[tuple[int, str, object]] = [
     (1, "baseline", _migrate_v1_baseline),
@@ -417,6 +423,7 @@ MIGRATIONS: list[tuple[int, str, object]] = [
     (5, "connector_claims", _migrate_v5_connector_claims),
     (6, "pending_questions", _migrate_v6_pending_questions),
     (7, "prepare_auto_started", _migrate_v7_prepare_auto_started),
+    (8, "checkins_and_intros", _migrate_v8_checkins_and_intros),
 ]
 LATEST_SCHEMA_VERSION = MIGRATIONS[-1][0]
 
@@ -749,6 +756,13 @@ _ALL_COLUMNS: dict[str, str] = {
     "follow_up_at": "TEXT",
     "followed_up_at": "TEXT",
     "first_response_at": "TEXT",
+    # Outcome check-in (followups.py): last time WhatsApp asked "Heard back?", the
+    # last answer and when (interview / rejected / nothing_yet / no_response)
+    "checkin_asked_at": "TEXT",
+    "checkin_answered_at": "TEXT",
+    "checkin_answer": "TEXT",
+    # Warm intro: when the person tapped "Messaged" for this job's contact
+    "contact_messaged_at": "TEXT",
     "board_updated_by": "TEXT",
     "board_updated_at": "TEXT",
     # Human card order within a lane (0 = top). NULL = not placed by hand: those

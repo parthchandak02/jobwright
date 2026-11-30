@@ -84,9 +84,8 @@ def dashboard() -> None:
 
 def doctor() -> None:
     """Check your setup and diagnose missing requirements."""
-    import shutil
     import jobwright.config as config
-    from jobwright.config import load_env, get_chrome_path
+    from jobwright.config import load_env
 
     load_env()
 
@@ -185,60 +184,6 @@ def doctor() -> None:
             f"LLM_MODEL={llm_model} but GEMINI_API_KEY is unset",
         ))
 
-    # --- Tier 3 checks ---
-    from jobwright.config import get_agent_provider, has_apply_agent
-
-    provider = get_agent_provider()
-    if provider == "cursor-sdk":
-        cursor_key = os.environ.get("CURSOR_API_KEY")
-        if cursor_key:
-            results.append(("CURSOR_API_KEY", ok_mark, f"cursor-sdk ({os.environ.get('APPLY_AGENT_MODEL', 'composer-2.5')})"))
-        else:
-            results.append(("CURSOR_API_KEY", fail_mark,
-                            f"Set in {config.ENV_PATH} (Cursor Dashboard → Integrations)"))
-        try:
-            import cursor_sdk  # noqa: F401
-            results.append(("cursor-sdk package", ok_mark, "pip install cursor-sdk"))
-        except ImportError:
-            results.append(("cursor-sdk package", fail_mark, "pip install cursor-sdk"))
-    elif provider == "cursor-cli":
-        agent_bin = shutil.which("agent")
-        if agent_bin:
-            results.append(("Cursor Agent CLI", ok_mark, agent_bin))
-        else:
-            results.append(("Cursor Agent CLI", fail_mark,
-                            "curl https://cursor.com/install -fsSL | bash"))
-    else:
-        claude_bin = shutil.which("claude")
-        if claude_bin:
-            results.append(("Claude Code CLI", ok_mark, claude_bin))
-        else:
-            results.append(("Claude Code CLI", fail_mark,
-                            "Install from https://claude.ai/code"))
-
-    results.append(("AGENT_PROVIDER", ok_mark if has_apply_agent() else fail_mark, provider))
-
-    try:
-        chrome_path = get_chrome_path()
-        results.append(("Chrome/Chromium", ok_mark, chrome_path))
-    except FileNotFoundError:
-        results.append(("Chrome/Chromium", fail_mark,
-                        "Install Chrome or set CHROME_PATH env var (needed for auto-apply)"))
-
-    npx_bin = shutil.which("npx")
-    if npx_bin:
-        results.append(("Node.js (npx)", ok_mark, npx_bin))
-    else:
-        results.append(("Node.js (npx)", fail_mark,
-                        "Install Node.js 18+ from nodejs.org (needed for auto-apply)"))
-
-    capsolver = os.environ.get("CAPSOLVER_API_KEY")
-    if capsolver:
-        results.append(("CapSolver API key", ok_mark, "CAPTCHA solving enabled"))
-    else:
-        results.append(("CapSolver API key", "[dim]optional[/dim]",
-                        "Set CAPSOLVER_API_KEY in .env for CAPTCHA solving"))
-
     try:
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
@@ -268,9 +213,6 @@ def doctor() -> None:
 
     if tier == 1:
         console.print("[dim]  → Tier 2 unlocks: scoring, tailoring, cover letters (needs LLM API key)[/dim]")
-        console.print("[dim]  → Tier 3 unlocks: auto-apply (needs CURSOR_API_KEY or agent CLI + Chrome + Node.js)[/dim]")
-    elif tier == 2:
-        console.print("[dim]  → Tier 3 unlocks: auto-apply (needs CURSOR_API_KEY or agent CLI + Chrome + Node.js)[/dim]")
 
     console.print()
 

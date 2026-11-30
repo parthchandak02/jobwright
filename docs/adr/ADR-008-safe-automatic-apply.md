@@ -1,8 +1,15 @@
 # ADR-008: Safe automatic applications
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-009](ADR-009-users-own-claude-applies.md) (2026-11-29)
 - **Date:** 2026-11-08
 - **Supersedes:** the live path of [ADR-002](ADR-002-agent-provider.md) (the Cursor/Claude MCP providers stay for dry runs only)
+
+> **Superseded (2026-11-29).** The server-side runner described here (own Playwright browser, Claude agent,
+> deterministic fillers, `apply --live` / `apply due`) never sent a real application and was removed. People
+> apply through their own Claude via the connector ([ADR-009](ADR-009-users-own-claude-applies.md)). What this ADR
+> set up and still lives on: the answer bank, attestations only from saved answers, the safety gates (caps,
+> dedupe, employer cap, kill switch, auto-pause), daily picks with a veto window, and verified evidence.
+> Kept as history.
 
 ## Context
 

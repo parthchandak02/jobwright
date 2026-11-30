@@ -14,7 +14,6 @@ export function AutoApplyCard({ data, onChange }: { data: ConnectorStatus; onCha
   const [saving, setSaving] = useState(false)
   const [confirmSend, setConfirmSend] = useState(false)
   const on = data.apply_via !== 'off'
-  const viaServer = data.apply_via === 'server'
 
   async function save(body: Parameters<typeof putConnectorSettings>[0], done: string) {
     setSaving(true)
@@ -40,11 +39,9 @@ export function AutoApplyCard({ data, onChange }: { data: ConnectorStatus; onCha
             <span className="mt-0.5 block text-caption text-muted-foreground">
               {!on
                 ? 'Off. Your Claude won’t apply to anything.'
-                : viaServer
-                  ? 'On, run by jobwright (set by an admin).'
-                  : !data.clients.length
-                    ? 'On once you connect your Claude (step 1 below).'
-                    : `Your Claude applies to your picks: ${data.apply_min_score}+ only, up to ${data.apply_daily_cap} a day.`}
+                : !data.clients.length
+                  ? 'On once you connect your Claude (step 1 below).'
+                  : `Your Claude applies to your picks: ${data.apply_min_score}+ only, up to ${data.apply_daily_cap} a day.`}
             </span>
           </label>
           <Switch

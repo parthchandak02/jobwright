@@ -123,6 +123,7 @@ def test_discover_records_per_source_health(monkeypatch):
     monkeypatch.setattr(jobspy, "run_discovery", lambda workers=1: {
         "new": 0, "errors": 2, "site_errors": {"linkedin": 3, "indeed+zip_recruiter": 1}, "queries": 8,
         "linkedin": {"requests": 40, "throttled": 9, "rate_limited": 4}})
+    monkeypatch.setenv("DISCOVER_WORKDAY", "1")  # off by default since Nov 29 2026
     monkeypatch.setattr(workday, "run_workday_discovery", lambda workers=1: {"new": 5, "errors": 0, "queries": 2})
     monkeypatch.setattr(impactboards, "run_impact_boards", lambda workers=1: {
         "giin": {"new": 2, "error": None}, "skoll": {"new": 0, "error": "HTTPError: 503"}, "_total_new": 2})

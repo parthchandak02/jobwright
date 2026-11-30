@@ -1,20 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Play, RefreshCw, ShieldOff, UserPlus, Users } from 'lucide-react'
+import { RefreshCw, ShieldOff, UserPlus, Users } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/EmptyState'
 import { Page } from '@/components/PageHeader'
-import { RunProgressDialog } from '@/components/RunProgressDialog'
 import { SectionHeader } from '@/components/SectionHeader'
-import { WhatsAppIcon } from '@/components/WhatsAppIcon'
 import { AddPersonDialog } from '@/components/admin/AddPersonDialog'
 import { AdminsAlertsSection } from '@/components/admin/AdminsAlertsSection'
-import { AiUsageSection } from '@/components/admin/AiUsageSection'
 import { ConfirmDialog } from '@/components/admin/ConfirmDialog'
 import { PeopleHeader, PersonRow, PersonRowSkeleton } from '@/components/admin/PersonRow'
 import type { SaveState } from '@/components/admin/PersonSettings'
 import { PersonSheet } from '@/components/admin/PersonSheet'
 import { SystemStrip } from '@/components/admin/SystemStrip'
-import { chatName, reportAccessSync, scheduleLabel } from '@/components/admin/adminFormat'
+import { reportAccessSync, scheduleLabel } from '@/components/admin/adminFormat'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -23,17 +20,12 @@ import {
   deleteAdminUser,
   getAdminOverview,
   patchAdminUser,
-  sendAdminTestMessage,
-  startAdminRun,
   switchProfile,
   type AdminOverview,
   type AdminOverviewUser,
   type AdminUserPatch,
-  type RunHandle,
 } from '@/lib/api'
 import { useMe } from '@/lib/me'
-import { RUN_STAGE_LABELS } from '@/lib/useAutoSearch'
-import { useRunStream } from '@/lib/useRunStream'
 import { cn, errorMessage } from '@/lib/utils'
 
 type UserFields = keyof AdminOverviewUser
@@ -45,11 +37,6 @@ const PATCH_FIELDS: Record<keyof AdminUserPatch, UserFields[]> = {
   hour: ['hour', 'schedule', 'schedule_label'],
   minute: ['minute', 'schedule', 'schedule_label'],
   schedule: ['schedule', 'schedule_label', 'hour', 'minute'],
-  notify_threshold: ['notify_threshold'],
-  brief_top_n: ['brief_top_n'],
-  human_gate: ['human_gate'],
-  weekly_summary: ['weekly_summary'],
-  followup_days: ['followup_days'],
   search_enabled: ['search_enabled'],
 }
 
@@ -64,11 +51,6 @@ function applyPatch(u: AdminOverviewUser, p: AdminUserPatch): AdminOverviewUser 
     next.schedule = `${next.minute} ${next.hour} * * *`
     next.schedule_label = scheduleLabel(next.hour, next.minute)
   }
-  if (p.notify_threshold !== undefined) next.notify_threshold = p.notify_threshold
-  if (p.brief_top_n !== undefined) next.brief_top_n = p.brief_top_n
-  if (p.human_gate !== undefined) next.human_gate = p.human_gate
-  if (p.weekly_summary !== undefined) next.weekly_summary = p.weekly_summary
-  if (p.followup_days !== undefined) next.followup_days = p.followup_days
   if (p.search_enabled !== undefined) next.search_enabled = p.search_enabled
   return next
 }
@@ -84,18 +66,12 @@ function revertPatch(u: AdminOverviewUser, before: AdminOverviewUser, p: AdminUs
 const NOOP_ACTIONS = {
   onPatch: () => undefined,
   onOpen: () => undefined,
-  onSendTest: () => undefined,
-  onRun: () => undefined,
   onRemove: () => undefined,
 }
 
-type Pending = { kind: 'test' | 'run' | 'remove'; user: AdminOverviewUser; open: boolean } | null
+type Pending = { user: AdminOverviewUser; open: boolean } | null
 
-function chatLabel(u: AdminOverviewUser) {
-  return chatName(u.whatsapp?.name, u.whatsapp?.target) || 'their WhatsApp chat'
-}
-
-/** Admin: people, their daily list settings, logins, alerts and system health. */
+/** Admin: people (login, chat, send time, search pause), alerts and system health. */
 type Props = {
   /** Called after a saved change to the profile this admin is signed in as (search pause, time, ...). */
   onActiveProfileChanged?: () => void
@@ -119,7 +95,6 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
   const [adding, setAdding] = useState(false)
   const [pending, setPending] = useState<Pending>(null)
   const [deleteData, setDeleteData] = useState(false)
-  const [run, setRun] = useState<{ handle: RunHandle; name: string } | null>(null)
 
   const overviewRef = useRef(overview)
   useEffect(() => {
@@ -157,8 +132,6 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
   useEffect(() => {
     if (me?.is_admin) load()
   }, [me?.is_admin, load])
-
-  const stream = useRunStream(run?.handle ?? null, load)
 
   const updateUser = useCallback((userId: string, fn: (u: AdminOverviewUser) => AdminOverviewUser) => {
     setOverview((prev) =>
@@ -211,28 +184,12 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
     if (!pending) return
     const u = pending.user
     try {
-      if (pending.kind === 'test') {
-        await sendAdminTestMessage(u.user_id)
-        toast.success(`Test message sent to ${chatLabel(u)}`)
-      } else if (pending.kind === 'run') {
-        const handle = await startAdminRun(u.user_id)
-        try {
-          await switchProfile(u.user_id)
-          void refreshMe()
-          toast.info(`Switched to ${u.name} to follow the run`)
-        } catch (e) {
-          toast.error(`Run started, but live progress is unavailable: ${errorMessage(e)}`)
-          return
-        }
-        setRun({ handle, name: u.name })
-      } else {
-        await deleteAdminUser(u.user_id, deleteData)
-        toast.success(`Removed ${u.name}`)
-        setDeleteData(false)
-        if (expanded === u.user_id) setExpanded(null)
-        load()
-        void refreshMe()
-      }
+      await deleteAdminUser(u.user_id, deleteData)
+      toast.success(`Removed ${u.name}`)
+      setDeleteData(false)
+      if (expanded === u.user_id) setExpanded(null)
+      load()
+      void refreshMe()
     } catch (e) {
       toast.error(errorMessage(e))
       throw e
@@ -244,7 +201,6 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
   }
 
   const pendingName = pending?.user.name ?? ''
-  const pendingChat = pending ? chatLabel(pending.user) : ''
 
   if (me && !me.is_admin) {
     return (
@@ -273,11 +229,9 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
   const actionsFor = (u: AdminOverviewUser) => ({
     onPatch: (patch: AdminUserPatch) => void patchUser(u.user_id, patch),
     onOpen: (path: '/' | '/profile' | '/welcome') => openAs(u.user_id, path),
-    onSendTest: () => setPending({ kind: 'test', user: u, open: true }),
-    onRun: () => setPending({ kind: 'run', user: u, open: true }),
     onRemove: () => {
       setDeleteData(false)
-      setPending({ kind: 'remove', user: u, open: true })
+      setPending({ user: u, open: true })
     },
   })
 
@@ -290,7 +244,7 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
   return (
     <Page
       title="Admin"
-      help="People, their daily lists, and system health."
+      help="People, their logins and chats, and system health."
       width="wide"
       bodyClassName="space-y-section"
       actions={
@@ -392,7 +346,6 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
           if (refresh) refreshSystem()
         }}
       />
-      <AiUsageSection />
 
       <PersonSheet
         user={sheetUser}
@@ -412,25 +365,7 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
       />
 
       <ConfirmDialog
-        open={pending?.kind === 'test' && pending.open}
-        onOpenChange={closePending}
-        title={`Send a test message to ${pendingName}?`}
-        description={`This posts a hello in ${pendingChat}. It's a real chat, so ${pendingName} will see it.`}
-        confirmLabel="Send test"
-        icon={<WhatsAppIcon />}
-        onConfirm={confirmPending}
-      />
-      <ConfirmDialog
-        open={pending?.kind === 'run' && pending.open}
-        onOpenChange={closePending}
-        title={`Run ${pendingName}’s search now?`}
-        description={`Searches and scores new jobs, then sends the list to ${pendingChat}. ${pendingName} will get a WhatsApp message.`}
-        confirmLabel="Run and send"
-        icon={<Play />}
-        onConfirm={confirmPending}
-      />
-      <ConfirmDialog
-        open={pending?.kind === 'remove' && pending.open}
+        open={!!pending?.open}
         onOpenChange={closePending}
         title={`Remove ${pendingName}?`}
         description="Their daily search stops and they lose access. Keep their data unless you're sure."
@@ -452,17 +387,6 @@ export function AdminPage({ onActiveProfileChanged }: Props = {}) {
         </div>
       </ConfirmDialog>
 
-      <RunProgressDialog
-        open={!!run}
-        onClose={() => {
-          setRun(null)
-          load()
-        }}
-        title={run ? `Daily list for ${run.name}` : 'Daily list'}
-        description="Search, score, then send their WhatsApp list. Closing this window does not stop the run."
-        stageLabels={{ ...RUN_STAGE_LABELS, notify: 'Sending list' }}
-        run={stream}
-      />
     </Page>
   )
 }
