@@ -4,6 +4,7 @@ import { CloudOff, Inbox, RefreshCw, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BoardResponse, JobCard, STAGE_LABELS } from '@/lib/api'
 import { useBoard } from '@/lib/useBoard'
+import { laneCounts, totalCount } from '@/lib/boardCounts'
 import { DOCK_QUERY, setSelectedJob } from '@/lib/jobPanel'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { reviewCount } from '@/lib/reviewQueue'
@@ -59,10 +60,6 @@ function capitalize(s: string): string {
 }
 
 const NO_JOBS: JobCard[] = []
-
-function allVisibleCount(columns: Record<string, JobCard[]>): number {
-  return Object.values(columns).reduce((n, jobs) => n + jobs.length, 0)
-}
 
 function initialView(): ViewMode {
   const saved = localStorage.getItem(VIEW_KEY)
@@ -247,17 +244,11 @@ export default function App() {
   }, [board, filterStage, filteredColumns])
 
   // Strip counts match the desktop sidebar (stage totals); while searching they count matches.
-  const stageCounts = useMemo(() => {
-    const counts: Record<string, number> = {}
-    if (!board) return counts
-    const narrowed = !!search || worthOnly || listOnly
-    for (const s of board.stages) {
-      const shown = (filteredColumns[s] || []).length
-      counts[s] = narrowed ? shown : (board.stage_counts?.[s] ?? profile?.stage_counts?.[s] ?? shown)
-    }
-    return counts
-  }, [board, filteredColumns, profile, search, worthOnly, listOnly])
-  const allCount = board ? (search || worthOnly || listOnly ? allVisibleCount(filteredColumns) : board.total) : 0
+  const stageCounts = useMemo(
+    () => (board ? laneCounts(board, filteredColumns, !!search || worthOnly || listOnly, profile?.stage_counts) : {}),
+    [board, filteredColumns, profile, search, worthOnly, listOnly],
+  )
+  const allCount = board ? totalCount(stageCounts, board.stages) : 0
 
   function onBoardMove(job: JobCard, toStage: string, position: number, revert: BoardResponse | null) {
     if (toStage === 'closed') {
@@ -309,7 +300,8 @@ export default function App() {
       : null
   // Phone: the stage strip names the stage, so the header just says Jobs (board count = every lane).
   const headerTitle = listOnly && listLabel ? listLabel : isPhone ? 'Jobs' : pageTitle
-  const headerCount = !board ? null : phoneBoard ? allVisibleCount(filteredColumns) : tableJobs.length
+  // True totals (sum of lane counts), not the cards loaded: Backlog sends at most 300 cards.
+  const headerCount = !board ? null : phoneBoard ? allCount : totalCount(stageCounts, visibleStages)
   const showTabBar = !drawerOpen
 
   return (

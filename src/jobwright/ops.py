@@ -294,6 +294,10 @@ def build_brief_report(status_file: Path | None = None) -> Report:
             total_errors = sum(int(v.get("errors") or 0) for v in sources.values())
             if int(detail.get("new") or 0) == 0 and total_errors:
                 bump("warn", f"discover found 0 new jobs ({total_errors} source errors)")
+        intake = detail.get("intake") or {}
+        if intake.get("capped"):
+            rep.lines.append(f"intake cap: kept {intake.get('kept', 0)} new job(s), "
+                             f"closed {intake['capped']} over the daily cap")
         if str(discover.get("status")) == "partial":
             bump("warn", "discover partial: some sources failed or were degraded")
 
@@ -309,8 +313,9 @@ def build_brief_report(status_file: Path | None = None) -> Report:
                          + (f", deferred {deferred}" if deferred else "") + ")")
         expired = score.get("expired") or {}
         if expired.get("closed"):
-            rep.lines.append(f"expired {expired['closed']} untouched backlog job(s) older than "
-                             f"{expired.get('days', 21)} days")
+            unscored = int(expired.get("unscored") or 0)
+            rep.lines.append(f"expired {expired['closed']} untouched backlog job(s)"
+                             + (f" ({unscored} never scored)" if unscored else ""))
         if errors and errors > max(3, scored * 0.1):
             bump("warn", f"{errors} scoring calls failed")
         if scored == 0:

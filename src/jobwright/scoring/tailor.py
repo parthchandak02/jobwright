@@ -440,7 +440,7 @@ def _persist_tailor_result(
         f"Location: {job.get('location', 'N/A')}\n"
         f"Score: {job.get('fit_score', 'N/A')}\n"
         f"URL: {job['url']}\n\n"
-        f"{job.get('full_description', '')}"
+        f"{job.get('full_description') or ''}"
     )
     job_path.write_text(job_desc, encoding="utf-8")
 

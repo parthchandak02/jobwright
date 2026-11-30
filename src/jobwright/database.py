@@ -165,6 +165,23 @@ def close_connection(db_path: Path | str | None = None) -> None:
         entry[0].close()
 
 
+def compact_database(db_path: Path | str | None = None) -> tuple[int, int]:
+    """VACUUM the database (caller holds the pipeline lock). Returns (bytes before, bytes after),
+    counting the file and its WAL."""
+    path = Path(db_path or config.DB_PATH)
+
+    def size() -> int:
+        return sum(p.stat().st_size for p in (path, Path(f"{path}-wal")) if p.exists())
+
+    before = size()
+    conn = get_connection(path)
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("VACUUM")
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return before, size()
+
+
 def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
     """Create the full jobs table with all columns from every pipeline stage.
 

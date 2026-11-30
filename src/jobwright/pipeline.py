@@ -152,6 +152,7 @@ def _run_discover(workers: int = 1) -> dict:
         log.warning("Unknown DISCOVER_MODE=%r; using fast", discover_mode)
         discover_mode = "fast"
 
+    run_started = datetime.now(timezone.utc).isoformat()
     stats: dict = {"jobspy": None, "workday": None, "smartextract": None, "mode": discover_mode}
     sources: dict[str, dict] = {}
     console.print(f"  [dim]DISCOVER_MODE={discover_mode}[/dim]")
@@ -247,6 +248,7 @@ def _run_discover(workers: int = 1) -> dict:
     stats["sources"] = sources
     stats["new"] = sum(int(v.get("new") or 0) for v in sources.values())
     stats["dedupe"] = _dedupe()
+    stats["intake"] = _cap_intake(run_started)
     top = ("jobspy", "workday", "impact_boards", "smartextract")
     ran = [stats[k] for k in top if stats.get(k) not in (None, "skipped")]
     if ran and all(str(v).startswith("error") for v in ran):
@@ -282,15 +284,38 @@ def _collapse_duplicates() -> dict:
         return {"error": str(e)}
 
 
-def _expire_backlog() -> dict:
-    """Close untouched Backlog jobs older than 21 days before scoring (discovery.expiry); no LLM."""
+def _cap_intake(since: str) -> dict:
+    """Keep at most JOBWRIGHT_MAX_NEW_PER_RUN of this run's new Backlog jobs (discovery.intake); no LLM."""
     try:
-        from jobwright.discovery.expiry import expire_stale_backlog
+        from jobwright.discovery.intake import cap_new_jobs
 
-        out = expire_stale_backlog(get_connection(), apply=True)
+        out = cap_new_jobs(get_connection(), since)
+        if out["capped"]:
+            console.print(f"  Intake cap: kept {out['kept']} new job(s), closed {out['capped']} over the cap")
+        return out
+    except Exception as e:  # noqa: BLE001 - the cap must never sink a run
+        log.warning("Intake cap skipped: %s", e)
+        return {"error": str(e)}
+
+
+def _expire_backlog() -> dict:
+    """Close untouched Backlog jobs before scoring, then drop the text of unopened closed jobs
+    (discovery.expiry); no LLM."""
+    try:
+        from jobwright.discovery.expiry import expire_stale_backlog, slim_closed
+
+        conn = get_connection()
+        out = expire_stale_backlog(conn, apply=True)
         if out["closed"]:
-            console.print(f"  Expired {out['closed']} untouched backlog job(s) older than {out['days']} days")
-        return {"closed": out["closed"], "days": out["days"]}
+            console.print(f"  Expired {out['closed']} untouched backlog job(s) "
+                          f"({out['unscored']} unscored after {out['unscored_days']} days)")
+        result = {"closed": out["closed"], "unscored": out["unscored"], "days": out["days"]}
+        try:
+            slim = slim_closed(conn, apply=True)
+            result["slimmed"] = slim["rows"]
+        except Exception as e:  # noqa: BLE001
+            log.warning("Slim skipped: %s", e)
+        return result
     except Exception as e:  # noqa: BLE001 - expiry must never sink a run
         log.warning("Backlog expiry skipped: %s", e)
         return {"error": str(e)}

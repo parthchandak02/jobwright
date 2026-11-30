@@ -235,14 +235,26 @@ def dedupe(
 
 def expire(
     apply_changes: bool = typer.Option(
-        False, "--apply", help="Close the listed jobs as expired (default: preview only).",
+        False, "--apply", help="Write the changes (default: preview only).",
+    ),
+    slim: bool = typer.Option(
+        False, "--slim", help="Instead: drop the description text of expired / duplicate jobs nobody opened.",
     ),
 ) -> None:
-    """Close Backlog jobs older than 21 days that the person never touched (preview by default)."""
+    """Close untouched Backlog jobs (10+ days old, or unscored after 3 days); preview by default."""
     bootstrap()
     from jobwright.database import get_connection
-    from jobwright.discovery.expiry import expire_stale_backlog
+    from jobwright.discovery.expiry import UNSCORED_EXPIRE_DAYS, expire_stale_backlog, slim_closed
 
+    if slim:
+        out = slim_closed(get_connection(), apply=apply_changes)
+        verb = "Dropped" if apply_changes else "Would drop"
+        console.print(f"{verb} the description text of {out['rows']} closed job(s), about {out['mb']} MB.")
+        if apply_changes:
+            console.print("[dim]Run `jobwright --user <id> ops compact` to give the space back to the disk.[/dim]")
+        else:
+            console.print("[dim]Preview only. Re-run with --slim --apply to write.[/dim]")
+        return
     out = expire_stale_backlog(get_connection(), apply=apply_changes)
     for job in out["jobs"][:20]:
         console.print(
@@ -254,6 +266,7 @@ def expire(
         console.print(f"  [dim]... and {len(out['jobs']) - 20} more[/dim]")
     verb = "Closed" if apply_changes else "Would close"
     n = out["closed"] if apply_changes else out["candidates"]
-    console.print(f"\n{verb} {n} untouched backlog job(s) older than {out['days']} days (outcome expired).")
+    console.print(f"\n{verb} {n} untouched backlog job(s) (outcome expired): older than {out['days']} days, "
+                  f"or unscored after {UNSCORED_EXPIRE_DAYS} days ({out['unscored']}).")
     if not apply_changes:
         console.print("[dim]Preview only. Re-run with --apply to close them (restore by moving back to Backlog).[/dim]")

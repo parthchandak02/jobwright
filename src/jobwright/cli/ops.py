@@ -103,6 +103,22 @@ def ops_release_uncertain() -> None:
     console.print(f"Released {release_uncertain()} job(s); the next notify will include them.")
 
 
+@ops_app.command("compact")
+def ops_compact() -> None:
+    """VACUUM this profile's database under its pipeline lock (frees space after `expire --slim`)."""
+    bootstrap()
+    from jobwright.database import compact_database
+    from jobwright.pipeline import PipelineLocked, pipeline_lock
+
+    try:
+        with pipeline_lock():
+            before, after = compact_database()
+    except PipelineLocked as exc:
+        console.print(f"[red]Not compacted:[/red] {exc} Try again when it has finished.")
+        raise typer.Exit(75) from exc
+    console.print(f"Database compacted: {before / 1e6:.1f} MB before, {after / 1e6:.1f} MB after.")
+
+
 @ops_app.command("backup")
 def ops_backup(
     dest: Optional[str] = typer.Option(None, "--dest", help="Backup root (default JOBWRIGHT_BACKUP_DIR or ~/jobwright-backups)."),

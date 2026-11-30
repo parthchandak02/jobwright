@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (small fresh Backlog, 2026-11-30)
+- The Backlog stays a small fresh pool. Expiry closes untouched Backlog jobs after 10 days (was 21), and unscored ones after 3 days, each with its own `close_reason` (same protections, outcome `expired`, restorable). Right after, the description text of expired or duplicate jobs nobody opened is set to NULL (title, company, url, score and keys stay); `jobwright --user <id> expire --slim [--apply]` previews rows and MB, and new `jobwright --user <id> ops compact` runs VACUUM under the pipeline lock. One discover run keeps at most `JOBWRIGHT_MAX_NEW_PER_RUN` (default 150) new Backlog jobs, ranked without an LLM by title match to the search queries and target role, then location; the rest close as `expired` ("over the daily intake cap"), reported in the discover detail and brief-report. The board header and the "All N" choice show the true job count, not the cards loaded.
+
 ### Added (measure and trim, 2026-11-29)
 - The daily WhatsApp list asks "Heard back from Company?" 7, 14 and 21 days after applying (answers in the job panel: Interview, They said no, Nothing yet, and No response from day 21). The in_progress lane is shown as "Interviewing". Each pick shows "Ask First name (1st connection)" when a same-employer contact exists, and the job panel has a Warm intro with a copyable message and a Messaged tap. The list ranks by score, then posting age, and drops postings older than 10 days unless there is a warm contact. brief-report fails after 1 day with nothing sent and adds a 7-day use line. Workday discovery is off by default (`DISCOVER_WORKDAY=1`). New `jobwright metrics`.
 

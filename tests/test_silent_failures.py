@@ -405,7 +405,7 @@ def test_score_stage_reports_expired_count(profile, monkeypatch):
     monkeypatch.setattr(scorer, "run_scoring", lambda: {"scored": 1, "errors": 0})
     monkeypatch.setattr("jobwright.discovery.cleanup.prune_after_score", lambda conn, dry_run: {})
     out = pipeline._run_score()
-    assert out["expired"] == {"closed": 1, "days": 21}
+    assert out["expired"] == {"closed": 1, "unscored": 0, "days": 10, "slimmed": 0}  # no text to drop
 
 
 def test_unused_path_import_guard():
