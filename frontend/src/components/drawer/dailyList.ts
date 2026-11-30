@@ -53,13 +53,10 @@ export function isRecentList(sentAt: string, now: Date = new Date()): boolean {
 }
 
 /**
- * The newest WhatsApp send on the board (its ``whatsapp_notified_at``) when it is recent enough
- * to work through, else null. The board's "Today's list" filter (``?list=today``) shows its jobs.
+ * The newest WhatsApp send on the board (its ``whatsapp_notified_at``), however old, or null when
+ * nothing was ever sent. The WhatsApp link (``?list=today``) always shows this list, never all jobs.
  */
-export function latestRecentList(
-  jobs: Pick<JobCard, 'whatsapp_notified_at'>[],
-  now: Date = new Date(),
-): string | null {
+export function latestList(jobs: Pick<JobCard, 'whatsapp_notified_at'>[]): string | null {
   let latest: string | null = null
   let latestAt = -Infinity
   for (const j of jobs) {
@@ -69,7 +66,24 @@ export function latestRecentList(
       latestAt = t
     }
   }
+  return latest
+}
+
+/**
+ * The newest send when it is recent enough to work through (the last 7 days), else null. The
+ * board offers its "Today's list" toggle only then.
+ */
+export function latestRecentList(
+  jobs: Pick<JobCard, 'whatsapp_notified_at'>[],
+  now: Date = new Date(),
+): string | null {
+  const latest = latestList(jobs)
   return latest && isRecentList(latest, now) ? latest : null
+}
+
+/** Title for a list older than a week, e.g. "List from Nov 12". */
+export function listFromLabel(sentAt: string, locale?: string): string {
+  return `List from ${new Date(sentAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' })}`
 }
 
 /** "today's list", "yesterday's list", else the weekday, e.g. "Tue's list". */

@@ -26,12 +26,8 @@ def _profile() -> dict:
 
 
 def write_profile(profile: dict) -> None:
-    """Atomically replace the active profile's profile.json (owner-only)."""
-    path = Path(config.PROFILE_PATH)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.chmod(0o600)
-    tmp.replace(path)
+    """Atomically replace the active profile's profile.json (mode 0660, see config.write_text_atomic)."""
+    config.write_text_atomic(Path(config.PROFILE_PATH), json.dumps(profile, indent=2, ensure_ascii=False) + "\n")
 
 
 def latest_eval_report() -> dict | None:

@@ -14,7 +14,7 @@ import { BoardHeader } from '@/components/BoardHeader'
 import { Chip } from '@/components/Chip'
 import { DailyBriefDialog } from '@/components/DailyBriefDialog'
 import { DismissDialog, type DismissResult } from '@/components/DismissDialog'
-import { latestRecentList, listDayLabel } from '@/components/drawer/dailyList'
+import { isRecentList, latestList, listDayLabel, listFromLabel } from '@/components/drawer/dailyList'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { GlobalSearch } from '@/components/GlobalSearch'
@@ -148,6 +148,8 @@ export default function App() {
   function setView(next: ViewMode) {
     localStorage.setItem(VIEW_KEY, next)
     setViewState(next)
+    // A chosen view replaces the WhatsApp link's card list.
+    if (viewParam === 'list') setQueryParam('view', null)
   }
 
   useEffect(() => {
@@ -166,8 +168,11 @@ export default function App() {
 
   const allJobs = useMemo(() => (board ? board.stages.flatMap((s) => board.columns[s] || []) : []), [board])
   const ratedOnBoard = useMemo(() => allJobs.filter((j) => j.user_fit_score != null).length, [allJobs])
-  const recentList = useMemo(() => latestRecentList(allJobs), [allJobs])
-  const listOnly = listParam && recentList != null
+  // The newest WhatsApp send, however old: the link from WhatsApp always shows that list (an old
+  // one is titled with its date), never every job. The toggle is offered only for recent lists.
+  const newestList = useMemo(() => latestList(allJobs), [allJobs])
+  const recentList = newestList && isRecentList(newestList) ? newestList : null
+  const listOnly = listParam && newestList != null
 
   // Desktop: the job opens in a panel beside the board, so the board stays usable.
   const docked = useMediaQuery(DOCK_QUERY)
@@ -199,8 +204,8 @@ export default function App() {
     (j: JobCard) =>
       jobMatchesQuery(j, search) &&
       (!worthOnly || isWorthALook(j)) &&
-      (!listOnly || j.whatsapp_notified_at === recentList),
-    [search, worthOnly, listOnly, recentList],
+      (!listOnly || j.whatsapp_notified_at === newestList),
+    [search, worthOnly, listOnly, newestList],
   )
 
   // Per lane, reuse the last filtered list while that lane and the filter are unchanged, so a
@@ -297,9 +302,15 @@ export default function App() {
 
   const drawerOpen = Boolean(jobId)
   const showsTable = !(view === 'board' && !worthOnly)
+  // The WhatsApp card list (?view=list) is neither Board nor Table, so neither switch option is on.
+  const shownView = viewParam === 'list' ? null : view
   const openPreview = useMemo(() => (jobId ? allJobs.find((j) => j.job_id === jobId) ?? null : null), [allJobs, jobId])
   const pageTitle = filterStage === 'all' ? 'All jobs' : STAGE_LABELS[filterStage] || filterStage
-  const listLabel = recentList ? capitalize(listDayLabel(recentList)) : null
+  const listLabel = recentList
+    ? capitalize(listDayLabel(recentList))
+    : listOnly && newestList
+      ? listFromLabel(newestList)
+      : null
   // Phone: the stage strip names the stage, so the header just says Jobs (board count = every lane).
   const headerTitle = listOnly && listLabel ? listLabel : isPhone ? 'Jobs' : pageTitle
   const headerCount = !board ? null : phoneBoard ? allVisibleCount(filteredColumns) : tableJobs.length
@@ -371,7 +382,7 @@ export default function App() {
               <BoardHeader
                 title={headerTitle}
                 count={headerCount}
-                view={view}
+                view={shownView}
                 onViewChange={setView}
                 search={searchQuery}
                 onSearchChange={setSearchQuery}
@@ -402,7 +413,7 @@ export default function App() {
                 {board ? <WhatsNewAutoApply /> : null}
                 {worthOnly ? (
                   <div className="mb-3 flex flex-wrap items-center gap-2">
-                    <Chip>Worth a look: scored 5–6, no dealbreakers</Chip>
+                    <Chip>Worth a look: scored 5 or 6, no dealbreakers</Chip>
                     <Button size="sm" variant="ghost" onClick={() => setQueryParam('worth', null)}>
                       <X /> Show all
                     </Button>
@@ -468,7 +479,7 @@ export default function App() {
                               lane: phoneLane,
                               onLaneChange: selectStage,
                               counts: stageCounts,
-                              leading: <ViewModeTabs value={view} onChange={setView} />,
+                              leading: <ViewModeTabs value={shownView} onChange={setView} />,
                             }
                           : undefined
                       }
@@ -482,9 +493,11 @@ export default function App() {
                     onScoreSaved={onScoreSaved}
                     onCardsChanged={applyCards}
                     searching={!!search}
+                    // WhatsApp links (?view=list) open the card list on every width, not the wide table.
+                    cards={viewParam === 'list'}
                     toolbarStart={
                       <div className="md:hidden">
-                        <ViewModeTabs value={view} onChange={setView} />
+                        <ViewModeTabs value={shownView} onChange={setView} />
                       </div>
                     }
                   />

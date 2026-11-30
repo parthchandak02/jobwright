@@ -281,6 +281,20 @@ def _collapse_duplicates() -> dict:
         return {"error": str(e)}
 
 
+def _expire_backlog() -> dict:
+    """Close untouched Backlog jobs older than 21 days before scoring (discovery.expiry); no LLM."""
+    try:
+        from jobwright.discovery.expiry import expire_stale_backlog
+
+        out = expire_stale_backlog(get_connection(), apply=True)
+        if out["closed"]:
+            console.print(f"  Expired {out['closed']} untouched backlog job(s) older than {out['days']} days")
+        return {"closed": out["closed"], "days": out["days"]}
+    except Exception as e:  # noqa: BLE001 - expiry must never sink a run
+        log.warning("Backlog expiry skipped: %s", e)
+        return {"error": str(e)}
+
+
 def _run_enrich(workers: int = 1) -> dict:
     """Stage: Detail enrichment — scrape full descriptions and apply URLs."""
     try:
@@ -303,7 +317,9 @@ def _run_score() -> dict:
         from jobwright.scoring.scorer import run_scoring
 
         _dedupe()
+        expired = _expire_backlog()
         result = run_scoring()
+        result["expired"] = expired
         scored = int(result.get("scored") or 0)
         errors = int(result.get("errors") or 0)
         if scored == 0 and errors > 0:

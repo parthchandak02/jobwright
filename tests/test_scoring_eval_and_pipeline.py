@@ -437,7 +437,7 @@ def test_score_job_list_jev_prefilter_reject_and_shadow_modes(db, monkeypatch):
 def test_run_scoring_v2_empty_and_rescore_with_limit(db, monkeypatch):
     # No pending jobs -> early empty summary.
     empty = pipeline_v2.run_scoring_v2()
-    assert empty == {"scored": 0, "errors": 0, "elapsed": 0.0, "distribution": []}
+    assert empty == {"scored": 0, "errors": 0, "elapsed": 0.0, "distribution": [], "deferred": 0}
 
     # Insert already-scored jobs + one without full_description (must be skipped by rescore).
     _insert_job(db, "https://j/s1", title="Impact PM 1", fit_score=5)

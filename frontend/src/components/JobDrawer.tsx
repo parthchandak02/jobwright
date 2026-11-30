@@ -162,28 +162,30 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
 
   const actions: DrawerAction[] = []
   if (job) {
-    if (beforeApplying && !hasMaterials) {
-      actions.push({
-        key: 'prepare',
-        label: prepare.running ? 'Preparing resume + letter…' : 'Prepare resume + letter',
-        short: prepare.running ? 'Preparing…' : 'Prepare',
-        icon: Sparkles,
-        variant: 'ai',
-        busy: prepare.running || prepare.starting,
-        disabled: prepare.starting || prepare.running,
-        onClick: () => void prepare.start(),
-      })
-    }
+    // One obvious next step: Open posting is the primary button before applying (while
+    // "Did you apply?" shows, its Yes takes over). Prepare is secondary; it is the lead only when
+    // there is no posting link to open.
     if (href) {
       actions.push({
         key: 'open',
         label: 'Open posting',
         short: 'Posting',
         icon: ExternalLink,
-        // While "Did you apply?" shows, its Yes is the one primary button.
-        variant: beforeApplying && hasMaterials && !appliedPrompt.asking ? 'primary' : 'secondary',
+        variant: beforeApplying && !appliedPrompt.asking ? 'primary' : 'secondary',
         href,
         onClick: appliedPrompt.onOpenPosting,
+      })
+    }
+    if (beforeApplying && !hasMaterials) {
+      actions.push({
+        key: 'prepare',
+        label: prepare.running ? 'Preparing resume + letter…' : 'Prepare resume + letter',
+        short: prepare.running ? 'Preparing…' : 'Prepare',
+        icon: Sparkles,
+        variant: href ? 'secondary' : 'ai',
+        busy: prepare.running || prepare.starting,
+        disabled: prepare.starting || prepare.running,
+        onClick: () => void prepare.start(),
       })
     }
     if (beforeApplying) {

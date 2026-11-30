@@ -9,7 +9,10 @@ Two formats:
   * human-gate (``human_gate=true``) — review-first: top-N jobs by fit score
     with deep links, plus a note that materials are generated after approval.
 
-The notify list is capped to the user's ``brief_top_n`` (default 0 = uncapped).
+Human-gate list: the best ``brief_top_n`` (default 5; 0 = uncapped) fresh,
+unnotified jobs scoring NOTIFY_FLOOR (7) or more, by score and then likeness
+to past applications. A healthy run with nothing to list sends one short
+quiet-day line instead (at most once a day, ``logs/quiet_day_sent.json``).
 When the person paused the search (``search_enabled: false``) the scheduled
 notify sends no job list, only due follow-ups, and only when that set changed
 since the last follow-up-only message (``logs/followup_notice.json``).
@@ -35,7 +38,7 @@ import os
 import sqlite3
 import subprocess
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from jobwright.briefstats import ensure_brief_items, record_brief_items
@@ -51,15 +54,11 @@ from jobwright.whatsapp import bold, italic
 from jobwright.hermes_broker import brokered
 
 
-def _notify_threshold() -> int:
-    """Per-user notify threshold from match_criteria (default 7)."""
-    from jobwright.config import load_profile
-    from jobwright.scoring.criteria import load_criteria
-
-    try:
-        return load_criteria(load_profile()).notify_threshold
-    except FileNotFoundError:
-        return 7
+# Daily list: the best ``brief_top_n`` fresh, unnotified jobs scoring at least this
+# (owner's rule, Nov 2026: "best N a day, floor 7"). The per-profile
+# match_criteria.notify_threshold no longer gates the list (an absolute 9 sent
+# nothing once the model topped out at 8).
+NOTIFY_FLOOR = 7
 
 
 def _max_age_days() -> int:
@@ -96,7 +95,7 @@ def _dedupe_for_notify(conn, jobs: list[dict]) -> list[dict]:
     return out
 
 
-def get_unnotified_gated_jobs(conn=None, max_age_days: int | None = None, threshold: int | None = None):
+def get_unnotified_gated_jobs(conn=None, max_age_days: int | None = None, threshold: int = NOTIFY_FLOOR):
     """Review-first candidate pool (human_gate=true).
 
     Gated pipelines stop at backlog (materials wait for approval), so the
@@ -114,8 +113,6 @@ def get_unnotified_gated_jobs(conn=None, max_age_days: int | None = None, thresh
     conn.row_factory = sqlite3.Row
     if max_age_days is None:
         max_age_days = _max_age_days()
-    if threshold is None:
-        threshold = _notify_threshold()
     rows = conn.execute(
         "SELECT * FROM jobs "
         "WHERE funnel_stage = 'backlog' AND COALESCE(user_fit_score, fit_score) >= ? "
@@ -143,12 +140,11 @@ def get_unnotified_gated_jobs(conn=None, max_age_days: int | None = None, thresh
     return get_unnotified_prepare_jobs(conn)
 
 
-def count_worth_a_look(conn=None, max_age_days: int | None = None, threshold: int | None = None) -> int:
-    """Fresh backlog jobs just under the notify bar with no hard dealbreaker."""
+def count_worth_a_look(conn=None, max_age_days: int | None = None, threshold: int = NOTIFY_FLOOR) -> int:
+    """Fresh backlog jobs scoring just under the floor (5 or 6) with no hard dealbreaker."""
     from jobwright.database import get_connection
 
     conn = conn or get_connection()
-    threshold = threshold if threshold is not None else _notify_threshold()
     max_age_days = max_age_days if max_age_days is not None else _max_age_days()
     return int(
         conn.execute(
@@ -253,7 +249,7 @@ def build_review_notification(jobs: list[dict], base_url: str) -> str:
 
 
 def worth_a_look_line(worth: int, base_url: str) -> str:
-    return (f"\U0001f440 {bold(f'+{worth} more worth a look')} (just under your bar)\n"
+    return (f"\U0001f440 {bold(f'+{worth} more worth a look')} (scored 5 or 6)\n"
             f"\U0001f517 {base_url.rstrip('/')}/?view=list&worth=1")
 
 
@@ -484,26 +480,98 @@ def _run_paused_notify(conn, dry_run: bool, active: str | None) -> dict:
             "followups": len(followups), "paused": True}
 
 
-def run_notify(dry_run: bool = False, respect_pause: bool = True) -> dict:
-    """Notify under the per-profile notify lock (see ``_run_notify``)."""
+QUIET_DAY_FILE = "quiet_day_sent.json"
+
+
+def _quiet_day_path() -> Path:
+    import jobwright.config as config
+
+    return Path(config.LOG_DIR) / QUIET_DAY_FILE
+
+
+def _quiet_day_sent_today(today: str) -> bool:
+    try:
+        return json.loads(_quiet_day_path().read_text(encoding="utf-8")).get("date") == today
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def quiet_day_stats(conn) -> tuple[int, int | None]:
+    """(posts scored in the last 24h, best effective score among them)."""
+    row = conn.execute(
+        "SELECT COUNT(*), MAX(COALESCE(user_fit_score, fit_score)) FROM jobs "
+        "WHERE scored_at >= ? AND fit_score IS NOT NULL",
+        ((datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),),
+    ).fetchone()
+    return int(row[0] or 0), (int(row[1]) if row[1] is not None else None)
+
+
+def build_quiet_day_message(looked: int, best: int | None) -> str:
+    """One short line for a day with no strong new matches."""
+    if looked and best is not None:
+        post = "post" if looked == 1 else "posts"
+        return (f"No strong new matches today. I looked at {looked:,} new {post}; "
+                f"best was a {best}. Next list tomorrow.")
+    return "No strong new matches today. Next list tomorrow."
+
+
+def _run_quiet_day(conn, dry_run: bool, active: str | None, reason: str) -> dict:
+    """Empty list on a healthy run: tell the person once today instead of silence."""
+    today = datetime.now().astimezone().date().isoformat()
+    base = {"sent": 0, "jobs": [], "threshold": NOTIFY_FLOOR}
+    if _quiet_day_sent_today(today):
+        return {**base, "skipped": True, "reason": f"{reason}; quiet-day note already sent today"}
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    if conn.execute("SELECT 1 FROM jobs WHERE whatsapp_notified_at >= ? LIMIT 1",
+                    (midnight.astimezone(timezone.utc).isoformat(),)).fetchone():
+        return {**base, "skipped": True, "reason": f"{reason}; a list already went out today"}
+    message = build_quiet_day_message(*quiet_day_stats(conn))
+    if dry_run:
+        return {**base, "skipped": False, "dry_run": True, "message": message, "quiet_day": True}
+    user = get_user(active) if active else None
+    target = user.whatsapp_target if user else ""
+    if not target:
+        return {**base, "skipped": True, "reason": reason}  # nowhere to send a note
+    # Mark first (we hold the notify lock), then send; undo the mark if delivery fails.
+    from jobwright.config import write_text_atomic
+
+    path = _quiet_day_path()
+    write_text_atomic(path, json.dumps({"date": today, "at": datetime.now().astimezone().isoformat()}))
+    try:
+        send_via_hermes(message, target)
+    except SendUncertain:
+        raise  # may have arrived: keep the mark so it is not sent twice
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    return {**base, "skipped": False, "message": message, "quiet_day": True}
+
+
+def run_notify(dry_run: bool = False, respect_pause: bool = True, run_healthy: bool = True) -> dict:
+    """Notify under the per-profile notify lock (see ``_run_notify``).
+
+    ``run_healthy=False`` (the brief's pipeline failed, timed out or was locked)
+    never sends the quiet-day note: a failed run goes only to the operator.
+    """
     from jobwright.hermes_cron import hermes_dry_run
 
     if dry_run or hermes_dry_run():
-        return _run_notify(dry_run=True, respect_pause=respect_pause)
+        return _run_notify(dry_run=True, respect_pause=respect_pause, run_healthy=run_healthy)
     try:
         with notify_lock():
-            return _run_notify(dry_run=False, respect_pause=respect_pause)
+            return _run_notify(dry_run=False, respect_pause=respect_pause, run_healthy=run_healthy)
     except NotifyBusy as exc:
         return {"sent": 0, "skipped": True, "reason": str(exc), "jobs": [], "busy": True}
 
 
-def _run_notify(dry_run: bool = False, respect_pause: bool = True) -> dict:
+def _run_notify(dry_run: bool = False, respect_pause: bool = True, run_healthy: bool = True) -> dict:
     """Notify the active user of newly prepared jobs via WhatsApp.
 
-    Respects the user's ``human_gate`` (review-first format) and
-    ``brief_top_n`` (cap on the notify list; 0 = uncapped). Before sending, a
-    brief_items snapshot is recorded for the scoreboard. Skips silently (no
-    send) when there are no new prepare jobs. When not a dry run, sends the
+    Respects the user's ``human_gate`` (review-first format: the best fresh
+    unnotified jobs scoring NOTIFY_FLOOR+) and ``brief_top_n`` (cap on the
+    notify list; 0 = uncapped). Before sending, a brief_items snapshot is
+    recorded for the scoreboard. With nothing to list, a healthy scheduled run
+    sends one short quiet-day line (at most once a day, see ``_run_quiet_day``). When not a dry run, sends the
     message then marks only the jobs that were actually shown so they are not
     re-sent.
 
@@ -522,14 +590,16 @@ def _run_notify(dry_run: bool = False, respect_pause: bool = True) -> dict:
     if respect_pause and not is_search_enabled(active):
         return _run_paused_notify(conn, dry_run, active)
     human_gate = get_human_gate(active)
-    threshold = _notify_threshold()
-    jobs = (get_unnotified_gated_jobs(threshold=threshold) if human_gate else get_unnotified_prepare_jobs())
+    threshold = NOTIFY_FLOOR
+    jobs = (get_unnotified_gated_jobs(conn) if human_gate else get_unnotified_prepare_jobs(conn))
     jobs = _dedupe_for_notify(conn, jobs)
     if not jobs:
         reason = (
             f"no new matches scored {threshold}+ in the last {_max_age_days()} days"
             if human_gate else "no newly prepared jobs"
         )
+        if respect_pause and run_healthy:
+            return _run_quiet_day(conn, dry_run, active, reason)
         return {"sent": 0, "skipped": True, "reason": reason, "jobs": [], "threshold": threshold}
 
     base_url = public_base_url()
@@ -554,7 +624,7 @@ def _run_notify(dry_run: bool = False, respect_pause: bool = True) -> dict:
         message = build_review_notification(shown, base_url)
     else:
         message = build_notification(shown, base_url)
-    worth = count_worth_a_look(conn, threshold=threshold) if human_gate else 0
+    worth = count_worth_a_look(conn) if human_gate else 0
     if worth:
         message += "\n\n" + worth_a_look_line(worth, base_url)
     followups = followup_appendix(conn)

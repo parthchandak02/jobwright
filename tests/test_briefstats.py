@@ -53,8 +53,8 @@ def test_get_human_gate_and_top_n_defaults():
     # Unknown / legacy single-user -> gate off, cap 10.
     assert get_human_gate(None) is False
     assert get_human_gate("nobody") is False
-    assert get_brief_top_n(None) == 0  # uncapped legacy default
-    assert get_brief_top_n("nobody") == 0
+    assert get_brief_top_n(None) == 5  # one default (DEFAULT_BRIEF_TOP_N)
+    assert get_brief_top_n("nobody") == 5
 
 
 def test_record_brief_items_then_briefstats_math(db: sqlite3.Connection):

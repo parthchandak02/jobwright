@@ -41,10 +41,16 @@ class Report:
     level: str  # ok | warn | fail
     lines: list[str] = field(default_factory=list)
     key: str = ""  # watchdog problem kind, for once-a-day alert dedupe
+    # (level, line) for every line that raised the level; the first real error leads each alert.
+    problems: list[tuple[str, str]] = field(default_factory=list)
+    headline: str = ""  # e.g. "Still broken, day 3: <first error>"; printed under the title
 
     def text(self) -> str:
         icon = {"ok": "OK", "warn": "WARN", "fail": "FAIL"}[self.level]
-        return f"[jobwright ops] {icon} brief for {self.user}\n" + "\n".join(f"- {line}" for line in self.lines)
+        head = f"[jobwright ops] {icon} brief for {self.user}\n"
+        if self.headline:
+            head += self.headline + "\n"
+        return head + "\n".join(f"- {line}" for line in self.lines)
 
 
 def ops_target() -> str:
@@ -167,6 +173,55 @@ def _source_warnings(sources: dict) -> list[str]:
     return out
 
 
+NO_LIST_FAIL_DAYS = 2  # no list for this many days while the search is on is its own FAIL
+
+
+def _local_date(text: str | None):
+    when = _parse_when(text)
+    return when.astimezone().date() if when else None
+
+
+def days_since_last_list(conn, today=None) -> int | None:
+    """Days since the person last heard from us: the newest daily list (whatsapp_notified_at or a shown
+    brief_items row) or quiet-day note (an honest "nothing strong today" counts as reached); None if never."""
+    from datetime import date as _date
+
+    today = today or datetime.now().astimezone().date()
+    newest = []
+    row = conn.execute("SELECT MAX(whatsapp_notified_at) FROM jobs").fetchone()
+    if row and row[0]:
+        d = _local_date(row[0])
+        if d:
+            newest.append(d)
+    try:
+        import jobwright.config as config
+        from jobwright.notify import QUIET_DAY_FILE
+
+        quiet = json.loads((Path(config.LOG_DIR) / QUIET_DAY_FILE).read_text(encoding="utf-8")).get("date")
+        if quiet:
+            newest.append(_date.fromisoformat(quiet))
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        row = conn.execute("SELECT MAX(brief_date) FROM brief_items WHERE shown = 1").fetchone()
+    except sqlite3.OperationalError:
+        row = None
+    if row and row[0]:
+        try:
+            newest.append(_date.fromisoformat(str(row[0])[:10]))
+        except ValueError:
+            pass
+    if not newest:
+        return None
+    return max(0, (today - max(newest)).days)
+
+
+def _oldest_job_age_days(conn) -> int:
+    row = conn.execute("SELECT MIN(discovered_at) FROM jobs").fetchone()
+    d = _local_date(row[0]) if row and row[0] else None
+    return (datetime.now().astimezone().date() - d).days if d else 0
+
+
 def build_brief_report(status_file: Path | None = None) -> Report:
     """Today's brief, judged from its status file and its own run summary.
 
@@ -190,10 +245,13 @@ def build_brief_report(status_file: Path | None = None) -> Report:
     if paused:
         rep.lines.append("new job search paused by the person (no discovery today)")
 
-    def bump(level: str) -> None:
+    def bump(level: str, line: str | None = None) -> None:
         order = {"ok": 0, "warn": 1, "fail": 2}
         if order[level] > order[rep.level]:
             rep.level = level
+        if line is not None:
+            rep.lines.append(line)
+            rep.problems.append((level, line))
 
     preflight_failed = any(s.startswith("preflight_failed") for s in status)
     locked = _status_value(status, "pipeline_locked")
@@ -210,24 +268,19 @@ def build_brief_report(status_file: Path | None = None) -> Report:
             summary = {}
 
     if preflight_failed:
-        bump("fail")
-        rep.lines.append("preflight failed: pipeline did not run (see brief log)")
+        bump("fail", "preflight failed: pipeline did not run (see brief log)")
     if timed_out:
-        bump("fail")
-        rep.lines.append(f"brief killed at its deadline: {timed_out}")
+        bump("fail", f"brief killed at its deadline: {timed_out}")
     if locked:
-        bump("warn")
         holder = lock_holder()
-        rep.lines.append("pipeline skipped: another run held this profile's lock"
-                         + (f" ({holder})" if holder else " (released since)"))
+        bump("warn", "pipeline skipped: another run held this profile's lock"
+             + (f" ({holder})" if holder else " (released since)"))
     elif rc is not None and rc != 0 and not timed_out:
-        bump("fail")
-        rep.lines.append(f"pipeline exited with code {rc}"
-                         + (" (crashed before writing a run summary)" if not summary else ""))
+        bump("fail", f"pipeline exited with code {rc}"
+             + (" (crashed before writing a run summary)" if not summary else ""))
 
     for stage, err in (summary.get("errors") or {}).items():
-        bump("fail" if stage in ("discover", "score") else "warn")
-        rep.lines.append(f"stage {stage}: {str(err)[:160]}")
+        bump("fail" if stage in ("discover", "score") else "warn", f"stage {stage}: {str(err)[:160]}")
     stages = {s.get("stage"): s for s in summary.get("stages") or []}
 
     discover = stages.get("discover")
@@ -237,62 +290,71 @@ def build_brief_report(status_file: Path | None = None) -> Report:
         if sources:
             rep.lines.append(_source_line(sources))
             for warning in _source_warnings(sources):
-                bump("warn")
-                rep.lines.append(warning)
+                bump("warn", warning)
             total_errors = sum(int(v.get("errors") or 0) for v in sources.values())
             if int(detail.get("new") or 0) == 0 and total_errors:
-                bump("warn")
-                rep.lines.append(f"discover found 0 new jobs ({total_errors} source errors)")
+                bump("warn", f"discover found 0 new jobs ({total_errors} source errors)")
         if str(discover.get("status")) == "partial":
-            bump("warn")
-            rep.lines.append("discover partial: some sources failed or were degraded")
+            bump("warn", "discover partial: some sources failed or were degraded")
 
-    score = (stages.get("score") or {}).get("detail") or {}
+    score_stage = stages.get("score") or {}
+    score = score_stage.get("detail") or {}
+    score_bad = "score" in summary.get("errors", {})
     if "score" in stages:
         scored, errors = int(score.get("scored") or 0), int(score.get("errors") or 0)
         limited = int(score.get("rate_limited") or 0)
+        deferred = int(score.get("deferred") or 0)
         rep.lines.append(f"scored {scored} jobs ({errors} failed"
-                         + (f", {limited} rate-limit retries)" if limited else ")"))
+                         + (f", {limited} rate-limit retries" if limited else "")
+                         + (f", deferred {deferred}" if deferred else "") + ")")
+        expired = score.get("expired") or {}
+        if expired.get("closed"):
+            rep.lines.append(f"expired {expired['closed']} untouched backlog job(s) older than "
+                             f"{expired.get('days', 21)} days")
         if errors and errors > max(3, scored * 0.1):
-            bump("warn")
+            bump("warn", f"{errors} scoring calls failed")
         if scored == 0:
-            bump("warn")
-            rep.lines.append("score ran but scored 0 jobs")
+            score_bad = True
+            bump("warn", "score ran but scored 0 jobs")
     enrich_stage = stages.get("enrich") or {}
     enrich = enrich_stage.get("detail") or {}
     if enrich.get("error"):
         rep.lines.append(f"enrich errors: {enrich.get('error')}")
     if enrich.get("budget_skipped"):
-        bump("warn")
-        rep.lines.append(f"enrich stopped at its time budget; {enrich['budget_skipped']} job(s) left for next run")
+        bump("warn", f"enrich stopped at its time budget; {enrich['budget_skipped']} job(s) left for next run")
     over = [name for name, st in stages.items() if (st.get("detail") or {}).get("over_budget")]
     if over:
-        bump("warn")
-        rep.lines.append(f"over soft time budget: {', '.join(over)}")
+        bump("warn", f"over soft time budget: {', '.join(over)}")
 
     notify = last_notify_line(status)
     if notify.startswith("notify_failed"):
-        bump("fail")
-        rep.lines.append(notify.replace("_", " ", 1))
+        bump("fail", notify.replace("_", " ", 1))
     elif notify.startswith("notify_uncertain"):
-        bump("warn")
-        rep.lines.append(notify.replace("_", " ", 1)
-                         + " — check the chat; if nothing arrived run `ops release-uncertain`")
+        bump("warn", notify.replace("_", " ", 1)
+             + ": check the chat; if nothing arrived run `ops release-uncertain`")
     elif notify:
         rep.lines.append(notify.replace("_", " ", 1))
     elif status:
-        bump("warn")
-        rep.lines.append("notify did not run")
+        bump("warn", "notify did not run")
     retries = [s for s in status if s.startswith("notify_retry")]
     if retries:
         rep.lines.append(f"{retries[-1]}")
     try:
         conn = get_connection()
-        fresh = conn.execute(
-            "SELECT COUNT(*) FROM jobs WHERE COALESCE(user_fit_score, fit_score) >= 7 "
-            "AND discovered_at >= datetime('now', '-1 day')"
-        ).fetchone()[0]
-        rep.lines.append(f"{fresh} fresh jobs scored 7+ in the last 24h")
+        if not score_bad:
+            # Only when today's scoring worked: after a failed or empty score this count is stale.
+            fresh = conn.execute(
+                "SELECT COUNT(*) FROM jobs WHERE COALESCE(user_fit_score, fit_score) >= 7 "
+                "AND discovered_at >= datetime('now', '-1 day')"
+            ).fetchone()[0]
+            rep.lines.append(f"{fresh} fresh jobs scored 7+ in the last 24h")
+        days = days_since_last_list(conn)
+        rep.lines.append("Last list or note sent: " + ("never" if days is None else
+                                               "today" if days == 0 else f"{days} day{'s' if days != 1 else ''} ago"))
+        if not paused and days is not None and days >= NO_LIST_FAIL_DAYS:
+            bump("fail", f"nothing sent to the person for {days} days while search is on")
+        elif not paused and days is None and _oldest_job_age_days(conn) >= NO_LIST_FAIL_DAYS:
+            bump("fail", "no list ever sent while search is on")
         cost = conn.execute(
             "SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0), SUM(cost_usd) FROM llm_usage "
             "WHERE at >= datetime('now', '-1 day')"
@@ -302,19 +364,121 @@ def build_brief_report(status_file: Path | None = None) -> Report:
             tokens_line += f" (~${cost[1]:.2f})"
         rep.lines.append(tokens_line)
     except Exception as exc:  # noqa: BLE001
-        bump("warn")
-        rep.lines.append(f"could not read DB stats: {exc}")
+        bump("warn", f"could not read DB stats: {exc}")
     pipeline_skipped = preflight_failed or bool(locked)
     if not summary and not paused and not pipeline_skipped:
         if stale_summary is not None:
             # Crashed before or during the run, or never ran: last_run.json is someone else's.
-            bump("fail" if (rc or timed_out) else "warn")
-            rep.lines.append(f"no fresh run summary (logs/last_run.json is from "
-                             f"{stale_summary.get('started_at') or 'an unknown time'})")
+            bump("fail" if (rc or timed_out) else "warn",
+                 f"no fresh run summary (logs/last_run.json is from "
+                 f"{stale_summary.get('started_at') or 'an unknown time'})")
         else:
-            bump("warn")
-            rep.lines.append("no run summary (logs/last_run.json) found")
+            bump("warn", "no run summary (logs/last_run.json) found")
     return rep
+
+
+# ---------------------------------------------------------------------------
+# Brief-report alerts on change, not every day
+# ---------------------------------------------------------------------------
+
+ALERT_STATE_FILE = "ops_alert_state.json"
+_GENERIC_PROBLEMS = ("pipeline exited with code", "no fresh run summary", "no run summary")
+
+
+def _alert_state_path() -> Path:
+    return Path(config.LOG_DIR) / ALERT_STATE_FILE
+
+
+def read_alert_state(path: Path | None = None) -> dict:
+    try:
+        data = json.loads((path or _alert_state_path()).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def first_error_line(rep: Report) -> str:
+    """The most useful problem line: the first at the report's level that is not a generic wrapper."""
+    at_level = [line for level, line in rep.problems if level == rep.level] or [line for _, line in rep.problems]
+    specific = [line for line in at_level if not line.startswith(_GENERIC_PROBLEMS)]
+    return (specific or at_level or [""])[0]
+
+
+def _warn_signature(rep: Report) -> list[str]:
+    """Warning lines with numbers blanked, so "rate-limited 3" and "rate-limited 5" are the same warning."""
+    import re
+
+    return sorted({re.sub(r"\d+", "N", line) for _, line in rep.problems})
+
+
+def _still_broken_day(day: int) -> bool:
+    return day in (3, 7) or (day > 7 and (day - 7) % 7 == 0)
+
+
+def decide_brief_alert(rep: Report, *, today=None, state_path: Path | None = None) -> tuple[Report | None, dict]:
+    """Which alert (if any) today's brief report deserves, plus the new alert state.
+
+    The caller saves the state with ``save_alert_state`` once the alert was
+    delivered (or when there is none), so an alert that could not be sent is
+    tried again on the next report.
+
+    Alerts when the level changes (OK to WARN/FAIL, WARN to FAIL, FAIL to WARN,
+    and back to OK as a short "recovered" note). While still FAIL, re-alerts
+    only on day 3 and day 7 and then weekly, headed "Still broken, day N:".
+    A WARN with the same warnings as last time is not re-sent. A second report
+    on the same day (a rerun) alerts only if the level changed. Every alert is
+    headed by the first real error line.
+    """
+    today = today or datetime.now().astimezone().date()
+    today_s = today.isoformat()
+    prev = read_alert_state(state_path)
+    prev_level = prev.get("status") or "ok"
+    level = rep.level
+    since = prev.get("first_failed_at") if prev_level != "ok" else None
+    if level == "ok":
+        since = None
+    elif not since:
+        since = today_s
+    try:
+        from datetime import date as _date
+
+        day = (today - _date.fromisoformat(since)).days + 1 if since else 0
+    except ValueError:
+        since, day = today_s, 1
+    signature = _warn_signature(rep)
+    first = first_error_line(rep)
+
+    alert: Report | None = None
+    if level != prev_level:
+        if level == "ok":
+            bad_days = prev.get("consecutive_days") or 1
+            alert = Report(rep.user, "ok", [f"recovered: brief is OK again after {bad_days} day"
+                                            f"{'s' if bad_days != 1 else ''} of {prev_level.upper()}"])
+        else:
+            alert = Report(rep.user, level, list(rep.lines), problems=list(rep.problems),
+                           headline=first)
+    elif prev.get("last_date") == today_s:
+        alert = None  # same-day rerun with the same level: already handled today
+    elif level == "fail" and _still_broken_day(day) and prev.get("last_alerted_at") != today_s:
+        alert = Report(rep.user, level, list(rep.lines), problems=list(rep.problems),
+                       headline=f"Still broken, day {day}: {first}")
+    elif level == "warn" and signature != (prev.get("warn_signature") or []):
+        alert = Report(rep.user, level, list(rep.lines), problems=list(rep.problems), headline=first)
+
+    state = {
+        "status": level,
+        "first_failed_at": since,
+        "last_alerted_at": today_s if alert else prev.get("last_alerted_at"),
+        "consecutive_days": day,
+        "last_date": today_s,
+        "warn_signature": signature,
+        "first_error": first,
+    }
+    return alert, state
+
+
+def save_alert_state(state: dict, path: Path | None = None) -> None:
+    config.write_text_atomic(path or _alert_state_path(), json.dumps(state, indent=2))
 
 
 class Delivery(str):
@@ -547,7 +711,14 @@ def watchdog(grace_minutes: int = 120, start_grace_minutes: int = 30) -> list[Re
         start = _cron_clock_today(user.schedule)
         if start is None or now < start + timedelta(minutes=start_grace_minutes):
             continue
-        if not _is_set_up(user.user_id):
+        try:
+            set_up = _is_set_up(user.user_id)
+        except SetupUnreadable as exc:
+            reports.append(Report(user.user_id, "fail",
+                                  [f"cannot read profile for {user.user_id}: {str(exc)[:240]}"],
+                                  key="profile_unreadable"))
+            continue
+        if not set_up:
             continue  # setup unfinished: no brief is expected yet
         if not user.search_enabled:
             continue  # the person paused the search on purpose; nothing is missed
@@ -652,7 +823,7 @@ def retry_failed_notifies(runner=None, healthy=None, max_per_day: int | None = N
     out: list[Report] = []
     bridge_ok: bool | None = None
     for user in list_users():
-        if not _is_set_up(user.user_id):
+        if not _set_up_or_skip(user.user_id):
             continue
         data_dir = user.resolve_data_dir()
         status_path = data_dir / f"BRIEF_STATUS_{today}"
@@ -693,13 +864,27 @@ def retry_failed_notifies(runner=None, healthy=None, max_per_day: int | None = N
     return out
 
 
+class SetupUnreadable(RuntimeError):
+    """The set-up check itself failed (e.g. PermissionError on profile.json)."""
+
+
 def _is_set_up(user_id: str) -> bool:
+    """Whether the profile finished setup. Raises SetupUnreadable when that cannot be read:
+    an unreadable profile is an outage to alert on, never "not set up yet"."""
     from jobwright.onboarding import is_set_up
 
     try:
         return is_set_up(user_id)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         log.exception("could not read setup status for %s", user_id)
+        raise SetupUnreadable(f"{type(exc).__name__}: {exc}") from exc
+
+
+def _set_up_or_skip(user_id: str) -> bool:
+    """For loops that only act on set-up profiles (the watchdog alerts on unreadable ones)."""
+    try:
+        return _is_set_up(user_id)
+    except SetupUnreadable:
         return False
 
 
@@ -715,7 +900,7 @@ def install_missing_brief_crons() -> list[str]:
 
     installed = []
     for user in list_users():
-        if not user.whatsapp_target or brief_cron_installed(user.user_id) or not _is_set_up(user.user_id):
+        if not user.whatsapp_target or brief_cron_installed(user.user_id) or not _set_up_or_skip(user.user_id):
             continue
         result = ensure_brief_cron(user.user_id, user.schedule)
         if result.get("ok"):

@@ -202,6 +202,7 @@ def test_score_stage_collapses_duplicates(db, monkeypatch):
 
     monkeypatch.setattr(scorer, "run_scoring", lambda: {"scored": 0, "errors": 0})
     monkeypatch.setattr("jobwright.discovery.cleanup.prune_after_score", lambda conn, dry_run: {})
+    monkeypatch.setattr(pipeline, "_expire_backlog", lambda: {})  # fixture dates are older than 21 days
     _add(db, "https://x/keep", fit=9)
     _add(db, "https://x/lose", location="New York", fit=4)
     out = pipeline._run_score()

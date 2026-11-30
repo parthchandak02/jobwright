@@ -343,6 +343,7 @@ export const OUTCOME_LABELS: Record<string, string> = {
   accepted: 'Accepted an offer',
   cancelled: 'Posting closed',
   duplicate: 'Duplicate posting',
+  expired: 'Expired, never opened',
 }
 
 /** Handle returned when a pipeline run is started. */

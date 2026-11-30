@@ -4,8 +4,10 @@ import type { BoardResponse, JobCard } from '@/lib/api'
 import {
   buildQueue,
   clearSkips,
+  isReviewable,
   keyAction,
   mergeQueue,
+  REVIEW_FLOOR,
   reviewCount,
   reviewPosition,
   sessionCounts,
@@ -23,15 +25,26 @@ function board(backlog: JobCard[], prepare: JobCard[] = []): BoardResponse {
 const byId = (jobs: JobCard[]) => Object.fromEntries(jobs.map((j) => [j.job_id, j]))
 
 describe('buildQueue', () => {
-  it('keeps unrated Backlog jobs, best score first, unscored last', () => {
+  it('keeps unrated Backlog jobs scored at or above the floor of 7, best score first', () => {
     const low = job({ job_id: 'low', fit_score: 4 })
+    const six = job({ job_id: 'six', fit_score: 6 })
+    const seven = job({ job_id: 'seven', fit_score: 7 })
     const none = job({ job_id: 'none', fit_score: null })
     const high = job({ job_id: 'high', fit_score: 9 })
     const rated = job({ job_id: 'rated', fit_score: 10, user_fit_score: 8 })
     const prep = job({ job_id: 'prep', fit_score: 10, funnel_stage: 'prepare' })
-    const q = buildQueue(board([low, none, high, rated], [prep]))
-    expect(q.map((j) => j.job_id)).toEqual(['high', 'low', 'none'])
-    expect(reviewCount(board([low, none, high, rated], [prep]))).toBe(3)
+    const b = board([low, six, seven, none, high, rated], [prep])
+    expect(REVIEW_FLOOR).toBe(7)
+    expect(buildQueue(b).map((j) => j.job_id)).toEqual(['high', 'seven'])
+    expect(reviewCount(b)).toBe(2)
+  })
+
+  it('never counts unscored jobs, however many there are', () => {
+    const unscored = Array.from({ length: 50 }, (_, i) => job({ job_id: `u${i}`, fit_score: null }))
+    expect(reviewCount(board(unscored))).toBe(0)
+    expect(buildQueue(board(unscored))).toEqual([])
+    expect(isReviewable(job({ fit_score: 7 }))).toBe(true)
+    expect(isReviewable(job({ fit_score: 6.9 }))).toBe(false)
   })
 
   it('breaks score ties by confidence, then newest', () => {

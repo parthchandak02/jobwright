@@ -8,7 +8,6 @@ import { PageColumn, PageHeader } from '@/components/PageHeader'
 import { ReasonChips } from '@/components/ReasonChips'
 import { ReviewCard } from '@/components/review/ReviewCard'
 import { Button } from '@/components/ui/button'
-import { Segmented } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/skeleton'
 import { clearReview, getJob, moveJob, rateJob, type BoardResponse, type JobCard, type Profile } from '@/lib/api'
 import { useMe } from '@/lib/me'
@@ -17,15 +16,12 @@ import { useNotAFitReasons } from '@/lib/reasons'
 import {
   buildQueue,
   clearSkips,
-  inFilter,
   keyAction,
   mergeQueue,
   reviewPosition,
   sessionCounts,
-  STRONG_MIN,
   upcoming,
   type ReviewAnswer,
-  type ReviewFilter,
 } from '@/lib/reviewQueue'
 import { useDebouncedCallback } from '@/lib/useDebouncedCallback'
 import { cn, errorMessage } from '@/lib/utils'
@@ -44,10 +40,9 @@ type Session = {
   history: Step[]
   /** Answered jobs leave the Backlog; keep enough of them to count and undo. */
   seen: Record<string, Slim>
-  filter: ReviewFilter
 }
 
-const EMPTY: Session = { ids: [], answers: {}, history: [], seen: {}, filter: 'all' }
+const EMPTY: Session = { ids: [], answers: {}, history: [], seen: {} }
 const storageKey = (user: string | null | undefined) => `jobwright-review:${user || 'default'}`
 
 function slim(j: JobCard | Slim): Slim {
@@ -177,24 +172,14 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
     return out
   }, [jobs, session.seen])
 
-  const { filter, ids, answers, history } = session
-  const pos = reviewPosition(ids, known, answers, filter)
+  // The queue only holds jobs at or above the daily-list floor, so there is nothing to filter.
+  const { ids, answers, history } = session
+  const pos = reviewPosition(ids, known, answers, 'all')
   const job = pos.current ? jobs[pos.current] : undefined
   const counts = sessionCounts(answers)
-  const remaining = useMemo(() => {
-    let all = 0
-    let strong = 0
-    for (const id of ids) {
-      const j = known[id]
-      if (!j || answers[id]) continue
-      all += 1
-      if (inFilter(j, 'strong')) strong += 1
-    }
-    return { all, strong }
-  }, [ids, known, answers])
 
   // Descriptions: load the current job and prefetch the next two.
-  const nextIds = upcoming(ids, known, answers, filter, 2)
+  const nextIds = upcoming(ids, known, answers, 'all', 2)
   const wanted = [pos.current, ...nextIds].filter((id): id is string => Boolean(id))
   const wantedKey = wanted.join(',')
   useEffect(() => {
@@ -339,36 +324,8 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
     return () => window.removeEventListener('keydown', onKey)
   }, [answer, job, notAFit, openFull, openPosting, setReasons, undo])
 
-  const setFilter = (f: ReviewFilter) => update((s) => ({ ...s, filter: f }))
   const paused = profile?.search_enabled === false
   const canUndo = history.length > 0 && !undoing
-
-  const filterControl = (
-    <Segmented
-      size="sm"
-      value={filter}
-      onValueChange={setFilter}
-      aria-label="Which jobs"
-      options={[
-        {
-          value: 'strong',
-          label: (
-            <>
-              Strong only ({STRONG_MIN}+)<span className="ml-1.5 text-muted-foreground tabular-nums">{remaining.strong}</span>
-            </>
-          ),
-        },
-        {
-          value: 'all',
-          label: (
-            <>
-              All<span className="ml-1.5 text-muted-foreground tabular-nums">{remaining.all}</span>
-            </>
-          ),
-        },
-      ]}
-    />
-  )
 
   const undoButton = (
     <Button type="button" size={phone ? 'icon-sm' : 'sm'} variant="ghost" disabled={!canUndo} onClick={undo} aria-label="Undo last answer">
@@ -401,12 +358,11 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
     )
   } else if (!job) {
     const did = counts.interested + counts.not_for_me + counts.skip
-    const moreInAll = filter === 'strong' && remaining.all > 0
     body = (
       <EmptyState
         size="page"
         icon={CheckCircle2}
-        title={moreInAll ? 'No strong matches left' : 'You’re all caught up'}
+        title="You’re all caught up"
         description={
           <>
             {did
@@ -417,31 +373,17 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
                 ]
                   .filter(Boolean)
                   .join(', ')}.`
-              : moreInAll
-                ? 'Every job scored 7 or more has an answer.'
-                : 'Nothing in your Backlog needs a look right now.'}
-            {moreInAll ? ` ${plural(remaining.all, 'more job')} scored lower ${remaining.all === 1 ? 'is' : 'are'} waiting.` : ''}
+              : 'No new strong matches right now.'}
           </>
         }
         action={
           <>
-            {moreInAll ? (
-              <Button type="button" onClick={() => setFilter('all')}>
-                Review the rest
-              </Button>
-            ) : (
-              <Button type="button" onClick={() => navigate('/')}>
-                Back to the board
-              </Button>
-            )}
+            <Button type="button" onClick={() => navigate('/')}>
+              Back to the board
+            </Button>
             {counts.skip ? (
               <Button type="button" variant="secondary" onClick={() => update((s) => ({ ...s, answers: clearSkips(s.answers), history: s.history.filter((h) => h.answer !== 'skip') }))}>
                 Review {counts.skip === 1 ? 'the one' : `the ${counts.skip}`} you skipped
-              </Button>
-            ) : null}
-            {moreInAll ? (
-              <Button type="button" variant="ghost" onClick={() => navigate('/')}>
-                Back to the board
               </Button>
             ) : null}
           </>
@@ -471,7 +413,6 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
     body = (
       <>
         <div className="mb-3 flex items-center justify-between gap-3 md:mb-2">
-          <div className="md:hidden">{filterControl}</div>
           <p className="text-label text-foreground tabular-nums md:order-first" aria-live="polite">
             {pos.number.toLocaleString()} of {pos.total.toLocaleString()}
           </p>
@@ -504,7 +445,7 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
           title="Quick review"
           help={
             <>
-              One new job at a time, best match first. Each answer teaches the scorer, and reasons you
+              New jobs scored 7 or more, one at a time, best match first. Each answer teaches the scorer, and reasons you
               pick make similar jobs score lower. On a phone, swipe right if interested, left if not.
               <span className="max-md:hidden">
                 {' '}
@@ -513,11 +454,9 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
               </span>
             </>
           }
-          actions={filterControl}
           mobileActions={undoButton}
         />
         <PageColumn className="pt-5 pb-8 md:pt-8">
-          {board && !job ? <div className="mb-5 md:hidden">{filterControl}</div> : null}
           {body}
         </PageColumn>
 

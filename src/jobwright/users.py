@@ -10,7 +10,6 @@ from __future__ import annotations
 import fcntl
 import os
 import re
-import tempfile
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -21,7 +20,7 @@ from typing import Any
 
 import yaml
 
-from jobwright.config import secure_dir
+from jobwright.config import secure_dir, write_text_atomic
 
 
 def _default_users_root() -> Path:
@@ -96,6 +95,9 @@ def validate_brief_schedule(expr: str) -> str:
     return " ".join(parts)
 
 
+DEFAULT_BRIEF_TOP_N = 5  # one default everywhere (record, loader, add_user); explicit values win
+
+
 @dataclass
 class UserRecord:
     user_id: str
@@ -109,9 +111,9 @@ class UserRecord:
     # tailor/cover/pdf/docx and notify sends a review-first list; materials
     # are generated on demand after the user approves a job.
     human_gate: bool = False
-    # Notify cap: show the top N jobs by fit score per brief. 0 = uncapped
-    # (legacy behavior: send every prepare-stage job).
-    brief_top_n: int = 10
+    # Notify cap: show the top N jobs by fit score per brief (default
+    # DEFAULT_BRIEF_TOP_N). 0 = uncapped (send every job that clears the floor).
+    brief_top_n: int = DEFAULT_BRIEF_TOP_N
     # Optional overrides; empty = use default path under USERS_ROOT
     data_dir: str = ""
     # Cloudflare Access login emails that may open this profile.
@@ -200,22 +202,10 @@ def registry_lock() -> Iterator[None]:
 
 
 def save_registry(data: dict[str, Any]) -> None:
-    """Atomically rewrite users.yaml (temp file + rename, owner-only)."""
+    """Atomically rewrite users.yaml (temp file + rename, mode 0660; the users root stays private)."""
     USERS_ROOT.mkdir(parents=True, exist_ok=True)
     secure_dir(USERS_ROOT)
-    text = yaml.safe_dump(data, default_flow_style=False, sort_keys=False)
-    fd, tmp = tempfile.mkstemp(prefix=".users.", suffix=".yaml", dir=str(USERS_ROOT))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, REGISTRY_PATH)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    write_text_atomic(REGISTRY_PATH, yaml.safe_dump(data, default_flow_style=False, sort_keys=False))
 
 
 def normalize_email(email: str | None) -> str:
@@ -333,7 +323,7 @@ def _from_dict(raw: dict[str, Any]) -> UserRecord:
         digest_schedule=str(raw.get("digest_schedule") or "15 */3 * * 1-5"),
         notes=str(raw.get("notes") or ""),
         human_gate=bool(raw.get("human_gate", False)),
-        brief_top_n=int(raw.get("brief_top_n", 0)),
+        brief_top_n=int(raw.get("brief_top_n", DEFAULT_BRIEF_TOP_N)),
         data_dir=str(raw.get("data_dir") or ""),
         emails=[normalize_email(e) for e in (raw.get("emails") or []) if normalize_email(e)],
         weekly_summary=bool(raw.get("weekly_summary", True)),
@@ -401,7 +391,7 @@ def add_user(
     digest_schedule: str = "15 */3 * * 1-5",
     notes: str = "",
     human_gate: bool = False,
-    brief_top_n: int = 0,
+    brief_top_n: int = DEFAULT_BRIEF_TOP_N,
     emails: list[str] | None = None,
 ) -> UserRecord:
     """Register a user and create their data directory skeleton."""
@@ -537,8 +527,6 @@ def is_apply_enabled(user_id: str | None = None) -> bool:
     return bool(user.apply_enabled)
 
 
-DEFAULT_BRIEF_TOP_N = 0  # uncapped legacy default; cap only when explicitly configured (richa: 10)
-
 
 def get_human_gate(user_id: str | None = None) -> bool:
     """Return whether the default brief pipeline is human-gated for a user.
@@ -559,8 +547,8 @@ def get_human_gate(user_id: str | None = None) -> bool:
 def get_brief_top_n(user_id: str | None = None) -> int:
     """Return the per-brief notify cap (top N jobs by fit score) for a user.
 
-    0 means uncapped (legacy behavior — send every prepare-stage job).
-    Defaults to 10 for legacy single-user and unknown user ids.
+    0 means uncapped (send every job that clears the floor). Defaults to
+    DEFAULT_BRIEF_TOP_N (5) for legacy single-user and unknown user ids.
     """
     if not user_id:
         return DEFAULT_BRIEF_TOP_N

@@ -793,6 +793,7 @@ CLOSED_OUTCOMES = (
     "ghosted",
     "cancelled",
     "duplicate",
+    "expired",  # untouched in Backlog past discovery.expiry.EXPIRE_DAYS (system close, restorable)
 )
 
 # Skip agent pipeline work on human-held cards and post-handoff stages.

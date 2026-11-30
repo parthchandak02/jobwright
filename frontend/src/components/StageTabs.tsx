@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { STAGE_LABELS, laneTone } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -10,53 +10,47 @@ type Props = {
   /** Current stage, or 'all' (only with `allCount`). */
   value: string
   onChange: (stage: string) => void
-  /** Adds an "All" tab first (the table filter); omit on the one-lane board. */
+  /** Adds an "All" choice first (the list filter); omit on the one-lane board. */
   allCount?: number
   className?: string
 }
 
-const TRIGGER = 'touch-target gap-2 px-3 tabular-nums group-data-[variant=pill]/tabs-list:flex-none'
-
-function TabLabel({ label, count, stage }: { label: string; count: number; stage?: string }) {
+function StageLabel({ label, count, stage }: { label: string; count: number; stage?: string }) {
   return (
-    <>
+    <span className="flex items-center gap-2 tabular-nums" style={stage ? ({ '--lane': laneTone(stage) } as CSSProperties) : undefined}>
       {stage ? <span aria-hidden className="size-2 shrink-0 rounded-full bg-(--lane)" /> : null}
       <span>{label}</span>
       <span className="text-micro font-medium text-muted-foreground">
         {count}
         <span className="sr-only"> {count === 1 ? 'job' : 'jobs'}</span>
       </span>
-    </>
+    </span>
   )
 }
 
 /**
- * Phone stage strip: a sideways-scrolling segmented control with a lane dot and count per stage.
- * On the board it picks the one lane shown; in the table it filters (with "All").
+ * Phone stage picker: one dropdown showing the current stage with its lane dot and count (a row
+ * of tabs scrolled sideways and hid most stages). On the board it picks the one lane shown; in
+ * the list it filters (with "All"). Desktop uses the sidebar instead.
  */
-// The strip filters the one list below it rather than switching tab panels, so triggers drop
-// Radix's aria-controls (it would point at panels that don't exist).
 export function StageTabs({ stages, counts, value, onChange, allCount, className }: Props) {
   return (
-    <Tabs value={value} onValueChange={onChange} className={cn('min-w-0 gap-0', className)}>
-      <TabsList scrollable aria-label="Stages">
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger className={cn('min-w-0', className)} aria-label="Stage">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
         {allCount != null ? (
-          <TabsTrigger value="all" aria-controls={undefined} className={TRIGGER}>
-            <TabLabel label="All" count={allCount} />
-          </TabsTrigger>
+          <SelectItem value="all">
+            <StageLabel label="All" count={allCount} />
+          </SelectItem>
         ) : null}
         {stages.map((stage) => (
-          <TabsTrigger
-            key={stage}
-            value={stage}
-            aria-controls={undefined}
-            style={{ '--lane': laneTone(stage) } as CSSProperties}
-            className={TRIGGER}
-          >
-            <TabLabel label={STAGE_LABELS[stage] || stage} count={counts[stage] ?? 0} stage={stage} />
-          </TabsTrigger>
+          <SelectItem key={stage} value={stage}>
+            <StageLabel label={STAGE_LABELS[stage] || stage} count={counts[stage] ?? 0} stage={stage} />
+          </SelectItem>
         ))}
-      </TabsList>
-    </Tabs>
+      </SelectContent>
+    </Select>
   )
 }

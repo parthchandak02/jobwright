@@ -12,6 +12,7 @@ import { DailyListTab } from '@/components/profile/DailyListTab'
 import { DocumentsTab } from '@/components/profile/DocumentsTab'
 import { RulesTab } from '@/components/profile/RulesTab'
 import { SearchTab } from '@/components/profile/SearchTab'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { apiFetch, type Profile, type SettingsData } from '@/lib/api'
@@ -110,13 +111,28 @@ export function ProfilePage({ profile, onProfileChanged }: Props) {
           </>
         }
         headerExtra={
-          <TabsList variant="underline" aria-label="Settings sections">
-            {PROFILE_TABS.map((t) => (
-              <TabsTrigger key={t.value} value={t.value}>
-                {t.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+          <>
+            {/* Desktop: tabs. Phone: one dropdown showing the current section (no sideways row). */}
+            <TabsList variant="underline" aria-label="Settings sections" className="max-md:hidden">
+              {PROFILE_TABS.map((t) => (
+                <TabsTrigger key={t.value} value={t.value}>
+                  {t.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            <Select value={tab} onValueChange={setTab}>
+              <SelectTrigger className="mb-3 md:hidden" aria-label="Settings section">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PROFILE_TABS.map((t) => (
+                  <SelectItem key={t.value} value={t.value}>
+                    {t.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
         }
       >
         {!data || !profile ? (

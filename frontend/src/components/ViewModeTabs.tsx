@@ -4,7 +4,8 @@ import { Segmented } from '@/components/ui/segmented'
 export type ViewMode = 'board' | 'table'
 
 type Props = {
-  value: ViewMode
+  /** null: neither option is on (the WhatsApp card list), so either one can be picked. */
+  value: ViewMode | null
   onChange: (value: ViewMode) => void
 }
 
@@ -38,7 +39,7 @@ const OPTIONS = [
 export function ViewModeTabs({ value, onChange }: Props) {
   return (
     <Segmented
-      value={value}
+      value={(value ?? '') as ViewMode}
       onValueChange={onChange}
       options={OPTIONS}
       aria-label="Jobs view"

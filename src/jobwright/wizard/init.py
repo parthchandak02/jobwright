@@ -158,7 +158,7 @@ def _setup_profile() -> dict:
     }
 
     # Save
-    config.PROFILE_PATH.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
+    config.write_text_atomic(config.PROFILE_PATH, json.dumps(profile, indent=2, ensure_ascii=False))
     console.print(f"\n[green]Profile saved to {config.PROFILE_PATH}[/green]")
     return profile
 
@@ -208,7 +208,7 @@ def _setup_searches() -> None:
         lines.append(f'  - query: "{role}"')
         lines.append(f"    tier: {min(i + 1, 3)}")
 
-    config.SEARCH_CONFIG_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    config.write_text_atomic(config.SEARCH_CONFIG_PATH, "\n".join(lines) + "\n")
     console.print(f"[green]Search config saved to {config.SEARCH_CONFIG_PATH}[/green]")
 
 

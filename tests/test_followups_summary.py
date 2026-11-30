@@ -106,7 +106,6 @@ def test_due_followups_skip_recorded_reply(profile):
 
 def test_notify_appends_at_most_three_followups(profile, monkeypatch):
     conn = profile
-    monkeypatch.setattr(notify, "_notify_threshold", lambda: 7)
     _add(conn, "https://x.com/fresh", "prepare", title="Fresh Role")
     for i in range(5):
         _add(conn, f"https://x.com/a{i}", "applied", _ago(11 + i), title=f"Applied {i}")
@@ -121,7 +120,6 @@ def test_notify_appends_at_most_three_followups(profile, monkeypatch):
 
 def test_summary_counts_and_message(profile, monkeypatch):
     conn = profile
-    monkeypatch.setattr(summary, "_notify_threshold", lambda: 7)
     _add(conn, "https://x.com/top", "backlog", fit_score=9, title="Top Role", whatsapp_notified_at=_ago(1))
     _add(conn, "https://x.com/meh", "backlog", fit_score=5, title="Meh Role")
     _add(conn, "https://x.com/old", "backlog", fit_score=9, title="Stale Role", discovered_at=_ago(60))

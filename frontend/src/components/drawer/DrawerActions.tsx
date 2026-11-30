@@ -65,10 +65,13 @@ export function DesktopActions({ actions }: { actions: DrawerAction[] }) {
   )
 }
 
-/** Sticky bottom bar on phone: up to four actions, the rest under More. */
+/**
+ * Sticky bottom bar on phone: up to four actions, the rest under More. One button is the lead
+ * (the primary one, else the AI one) and keeps its colour; the others are quiet ghosts.
+ */
 export function PhoneActionBar({ actions }: { actions: DrawerAction[] }) {
   if (!actions.length) return null
-  const lead = actions.find((a) => a.variant === 'ai' || a.variant === 'primary')
+  const lead = actions.find((a) => a.variant === 'primary') ?? actions.find((a) => a.variant === 'ai')
   const shown = actions.length > 4 ? actions.slice(0, 3) : actions
   const more = actions.length > 4 ? actions.slice(3) : []
   return (

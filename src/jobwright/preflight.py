@@ -77,6 +77,27 @@ def check_user_inputs() -> Check:
     return Check("user_inputs", True, True, "profile and resume present")
 
 
+def check_inputs_readable() -> Check:
+    """profile.json, searches.yaml and the resume open for reading as the user running the brief.
+
+    Blocking: on the VPS the brief runs as another user than the API, and a
+    0600 file there reads as present but fails with PermissionError mid-run.
+    """
+    paths = [config.PROFILE_PATH, config.SEARCH_CONFIG_PATH, config.RESUME_PDF_PATH, config.RESUME_MD_PATH]
+    bad = []
+    for path in paths:
+        try:
+            with open(path, "rb") as fh:
+                fh.read(1)
+        except FileNotFoundError:
+            continue  # missing is check_user_inputs' job
+        except OSError as exc:
+            bad.append(f"{path}: {type(exc).__name__}: {exc.strerror or exc}")
+    if bad:
+        return Check("inputs_readable", False, True, "cannot read " + "; ".join(bad))
+    return Check("inputs_readable", True, True, "profile, searches and resume readable")
+
+
 def check_disk(min_free_gb: float = 2.0) -> Check:
     try:
         free = shutil.disk_usage(config.APP_DIR).free / 1e9
@@ -101,7 +122,7 @@ def check_whatsapp_bridge(url: str = "http://127.0.0.1:3000/health") -> Check:
 
 def run_checks(*, fix: bool = False, include_browser: bool = True, include_whatsapp: bool = True) -> list[Check]:
     config.load_env()
-    checks = [check_user_inputs(), check_llm_key(), check_disk(), check_hermes()]
+    checks = [check_user_inputs(), check_inputs_readable(), check_llm_key(), check_disk(), check_hermes()]
     if include_browser:
         checks.append(check_playwright(fix=fix))
     if include_whatsapp:

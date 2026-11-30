@@ -152,9 +152,7 @@ def criteria_suggest(
     if save:
         profile["match_criteria"] = proposal.to_dict()
         path = config.PROFILE_PATH
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(_json.dumps(profile, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        config.write_text_atomic(path, _json.dumps(profile, indent=2))
         console.print(f"[green]Saved[/green] to {path}")
 
 

@@ -84,7 +84,6 @@ def test_default_brief_runs_when_searching(profile, monkeypatch):
 
 def test_paused_notify_sends_no_jobs_and_nothing_when_no_followups(profile, monkeypatch):
     conn = profile
-    monkeypatch.setattr(notify, "_notify_threshold", lambda: 7)
     monkeypatch.setattr(notify, "send_via_hermes", lambda *a: pytest.fail("should not send"))
     _add(conn, "https://example.com/jobs/fresh", "prepare", title="Fresh Role")
     users_mod.update_user("ann", search_enabled=False)
@@ -96,7 +95,6 @@ def test_paused_notify_sends_no_jobs_and_nothing_when_no_followups(profile, monk
 
 def test_paused_notify_sends_followups_once(profile, monkeypatch):
     conn = profile
-    monkeypatch.setattr(notify, "_notify_threshold", lambda: 7)
     _add(conn, "https://example.com/jobs/fresh", "prepare", title="Fresh Role")
     _add(conn, "https://example.com/jobs/a1", "applied", _ago(12), title="Applied One")
     users_mod.update_user("ann", search_enabled=False)
@@ -138,7 +136,6 @@ def test_paused_notify_restores_marker_on_failure(profile, monkeypatch):
 
 def test_explicit_send_ignores_pause(profile, monkeypatch):
     conn = profile
-    monkeypatch.setattr(notify, "_notify_threshold", lambda: 7)
     _add(conn, "https://example.com/jobs/fresh", "prepare", title="Fresh Role")
     users_mod.update_user("ann", search_enabled=False)
     res = notify.run_notify(dry_run=True, respect_pause=False)

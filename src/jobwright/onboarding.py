@@ -118,7 +118,7 @@ def create_profile(*, name: str, email: str, user_id: str | None = None, schedul
         raise ValueError(f"Profile id '{uid}' was used before; pick another.")
     add_user(
         uid, name=name.strip() or uid, emails=[email] if email else [], schedule=schedule,
-        digest_schedule=schedule, human_gate=True, brief_top_n=10,
+        digest_schedule=schedule, human_gate=True,
     )
     return uid
 
@@ -225,11 +225,7 @@ def apply_draft(draft: dict[str, Any]) -> None:
     if draft.get("criteria"):
         profile["match_criteria"] = draft["criteria"]
     profile.setdefault("tailor_mode", "subtle")
-    profile_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = profile_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.chmod(0o600)
-    tmp.replace(profile_path)
+    config.write_text_atomic(profile_path, json.dumps(profile, indent=2, ensure_ascii=False) + "\n")
 
     example = config.CONFIG_DIR / "searches.example.yaml"
     base = yaml.safe_load(example.read_text(encoding="utf-8")) if example.exists() else {}
@@ -245,7 +241,7 @@ def apply_draft(draft: dict[str, Any]) -> None:
             "accept_patterns": accept_patterns(incoming["locations"]),
             "reject_patterns": (searches.get("location") or {}).get("reject_patterns") or [],
         }
-    search_path.write_text(yaml.safe_dump(searches, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    config.write_text_atomic(search_path, yaml.safe_dump(searches, sort_keys=False, allow_unicode=True))
 
 
 def is_set_up(user_id: str) -> bool:

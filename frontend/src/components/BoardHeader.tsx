@@ -71,7 +71,7 @@ type Props = {
   title: string
   /** Jobs in view; hidden until the board has loaded. */
   count: number | null
-  view: ViewMode
+  view: ViewMode | null
   onViewChange: (view: ViewMode) => void
   search: string
   onSearchChange: (q: string) => void

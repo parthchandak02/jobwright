@@ -9,7 +9,7 @@ and are registered here, in the order ``jobwright --help`` lists them:
 | ``apply_cmds`` | ``apply`` (+ ``auto``, ``pick``, ``veto``, ``due``, ``provide``, ...), ``answers ...`` |
 | ``materials`` | ``tailor-job``, ``network``, ``targets`` |
 | ``health``    | ``status``, ``dashboard``, ``doctor``, ``preflight`` |
-| ``brief``     | ``notify``, ``summary``, ``briefstats``, ``dedupe`` |
+| ``brief``     | ``notify``, ``summary``, ``briefstats``, ``dedupe``, ``expire`` |
 | ``scoring``   | ``eval``, ``rescore``, ``criteria ...``, ``labels ...`` |
 | ``users`` / ``ops`` / ``access`` / ``hermes`` | the sub-apps of the same name |
 
@@ -108,7 +108,7 @@ def _register_usage_flush() -> None:
 # ---------------------------------------------------------------------------
 
 from jobwright.cli.access import _access_call, _print_access_plan, access_app, access_status, access_sync  # noqa: E402
-from jobwright.cli.brief import briefstats_cmd, dedupe, notify, summary  # noqa: E402
+from jobwright.cli.brief import briefstats_cmd, dedupe, expire, notify, summary  # noqa: E402
 from jobwright.cli.health import dashboard, doctor, preflight, status  # noqa: E402
 from jobwright.cli.hermes import hermes_app, hermes_channels_cmd  # noqa: E402
 from jobwright.cli.materials import network, tailor_job, targets  # noqa: E402
@@ -157,6 +157,7 @@ app.add_typer(labels_app, name="labels")
 app.command("eval")(eval_cmd)
 app.command()(rescore)
 app.command()(dedupe)
+app.command()(expire)
 app.command()(preflight)
 app.add_typer(ops_app, name="ops")
 app.add_typer(access_app, name="access")
@@ -166,7 +167,7 @@ __all__ = [
     "VALID_STAGES", "app", "console", "err_console", "log", "main",
     "_bootstrap", "_configure_logging", "_load_profile_or_none", "_register_usage_flush", "_resolve_user_option",
     "_access_call", "_print_access_plan", "access_app", "access_status", "access_sync",
-    "briefstats_cmd", "dedupe", "notify", "summary",
+    "briefstats_cmd", "dedupe", "expire", "notify", "summary",
     "dashboard", "doctor", "preflight", "status",
     "hermes_app", "hermes_channels_cmd",
     "network", "tailor_job", "targets",

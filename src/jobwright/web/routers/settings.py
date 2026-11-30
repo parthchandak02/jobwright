@@ -64,21 +64,11 @@ def _pick(src: dict, keys: list[str]) -> dict:
 
 
 def _write_json(data: dict) -> None:
-    path = config.PROFILE_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
+    config.write_text_atomic(config.PROFILE_PATH, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
 
 
 def _write_searches(data: dict) -> None:
-    path = config.SEARCH_CONFIG_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8"
-    )
+    config.write_text_atomic(config.SEARCH_CONFIG_PATH, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
 
 
 def _base_materials() -> dict:

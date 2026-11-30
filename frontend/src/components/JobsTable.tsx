@@ -40,22 +40,24 @@ type Props = {
    * action (and its undo) so the board can patch them in without a reload.
    */
   onCardsChanged?: (cards: JobCard[]) => void
+  /** Show the card list on every width (WhatsApp links); wide screens lay the cards out in columns. */
+  cards?: boolean
 }
 
 const SORT_LABELS: Record<SortKey, string> = {
   'score-desc': 'Best match first',
   'score-asc': 'Lowest score first',
-  'title-asc': 'Title A–Z',
-  'title-desc': 'Title Z–A',
-  'company-asc': 'Company A–Z',
+  'title-asc': 'Title A to Z',
+  'title-desc': 'Title Z to A',
+  'company-asc': 'Company A to Z',
   stage: 'Stage',
 }
 
 const SORT_SHORT: Record<SortKey, string> = {
   'score-desc': 'Best match',
   'score-asc': 'Low score',
-  'title-asc': 'Title A–Z',
-  'title-desc': 'Title Z–A',
+  'title-asc': 'Title A to Z',
+  'title-desc': 'Title Z to A',
   'company-asc': 'Company',
   stage: 'Stage',
 }
@@ -71,7 +73,7 @@ function isTextField(el: EventTarget | null) {
   return el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
 }
 
-export function JobsTable({ jobs, stages, onOpen, onScoreSaved, toolbarStart, searching, onCardsChanged }: Props) {
+export function JobsTable({ jobs, stages, onOpen, onScoreSaved, toolbarStart, searching, onCardsChanged, cards = false }: Props) {
   const [filters, setFilters] = useState<ColumnFilters>(DEFAULT_COLUMN_FILTERS)
   const [sort, setSort] = useState<SortKey>('score-desc')
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -240,8 +242,8 @@ export function JobsTable({ jobs, stages, onOpen, onScoreSaved, toolbarStart, se
 
       {activeFilterCount > 0 ? <p className="text-caption text-muted-foreground tabular-nums md:hidden">{shownText}</p> : null}
 
-      {!desktop ? (
-        <div className="flex flex-col gap-2">
+      {!desktop || cards ? (
+        <div className={cn('flex flex-col gap-2', desktop && 'grid grid-cols-[repeat(auto-fill,minmax(20rem,1fr))] gap-3')}>
           {/* Cards title themselves with h3; keep the outline h1 → h2 → h3. */}
           <h2 className="sr-only">Job list</h2>
           {displayJobs.length === 0

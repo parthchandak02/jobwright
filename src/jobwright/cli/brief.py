@@ -30,21 +30,25 @@ def notify(
                 fh.write(line.replace("\n", " ")[:300] + "\n")
 
     try:
-        result = run_notify(dry_run=dry_run)
+        result = run_notify(dry_run=dry_run, run_healthy=_run_healthy(status_file))
     except SendUncertain as e:
         # May have been delivered: jobs stay marked (never resent automatically).
         console.print(f"[yellow]Delivery uncertain:[/yellow] {e}")
         _status(f"notify_uncertain {e}")
         raise typer.Exit(code=1)
-    except ValueError as e:
-        console.print(f"[red]{e}[/red]")
-        _status(f"notify_failed {e}")
-        raise typer.Exit(code=1)
-    except RuntimeError as e:
+    except (ValueError, RuntimeError) as e:
         console.print(f"[red]Delivery failed:[/red] {e}")
-        _status(f"notify_failed {e}")
+        _status(f"notify_failed {type(e).__name__}: {e}")
+        raise typer.Exit(code=1)
+    except Exception as e:  # noqa: BLE001 - any crash must reach the status line and the ops report
+        console.print(f"[red]Notify crashed:[/red] {type(e).__name__}: {e}")
+        _status(f"notify_failed {type(e).__name__}: {e}")
         raise typer.Exit(code=1)
 
+    if result.get("quiet_day") and not result.get("dry_run"):
+        console.print(f"[green]Quiet day:[/green] {result['message']}")
+        _status("notify_sent 0 (quiet-day note)")
+        return
     if result.get("skipped"):
         console.print(f"[yellow]Nothing to send:[/yellow] {result.get('reason', 'no new jobs')}")
         _status(f"notify_skipped {result.get('reason', 'no new jobs')}")
@@ -64,6 +68,29 @@ def notify(
     console.print(f"[green]Sent {result['sent']} job(s) to WhatsApp.[/green]")
     for j in result["jobs"]:
         console.print(f"  {j['title']} @ {j.get('company') or '?'}  [dim]{j['job_id']}[/dim]")
+
+
+def _run_healthy(status_file: str | None) -> bool:
+    """False when today's brief status shows the pipeline failed, timed out or was skipped.
+
+    Only the scheduled brief passes --status-file; without one (a manual
+    notify) the run is taken as healthy.
+    """
+    if not status_file:
+        return True
+    from pathlib import Path as _Path
+
+    from jobwright.ops import _pipeline_rc, _read_status
+
+    status = _read_status(_Path(status_file))
+    if any(s.startswith(("preflight_failed", "timeout", "pipeline_locked")) for s in status):
+        return False
+    if _pipeline_rc(status) not in (None, 0):
+        return False
+    from jobwright.pipeline import read_run_summary
+
+    summary = read_run_summary() or {}
+    return not summary.get("errors")  # a failed stage goes to the operator, not a quiet-day note
 
 
 def summary(
@@ -179,3 +206,29 @@ def dedupe(
     )
     if not apply_changes:
         console.print("[dim]Preview only. Re-run with --apply to close duplicates.[/dim]")
+
+
+def expire(
+    apply_changes: bool = typer.Option(
+        False, "--apply", help="Close the listed jobs as expired (default: preview only).",
+    ),
+) -> None:
+    """Close Backlog jobs older than 21 days that the person never touched (preview by default)."""
+    bootstrap()
+    from jobwright.database import get_connection
+    from jobwright.discovery.expiry import expire_stale_backlog
+
+    out = expire_stale_backlog(get_connection(), apply=apply_changes)
+    for job in out["jobs"][:20]:
+        console.print(
+            f"  {job.get('job_id') or '?'}  {(job.get('discovered_at') or '')[:10]}  "
+            f"fit {job['fit_score'] if job.get('fit_score') is not None else '-'}  "
+            f"{job.get('title') or '?'} @ {job.get('company') or '?'}"
+        )
+    if len(out["jobs"]) > 20:
+        console.print(f"  [dim]... and {len(out['jobs']) - 20} more[/dim]")
+    verb = "Closed" if apply_changes else "Would close"
+    n = out["closed"] if apply_changes else out["candidates"]
+    console.print(f"\n{verb} {n} untouched backlog job(s) older than {out['days']} days (outcome expired).")
+    if not apply_changes:
+        console.print("[dim]Preview only. Re-run with --apply to close them (restore by moving back to Backlog).[/dim]")

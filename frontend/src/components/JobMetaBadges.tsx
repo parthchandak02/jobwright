@@ -4,6 +4,7 @@ import {
   Ban,
   BellRing,
   CheckCircle,
+  Clock,
   Copy,
   FileCheck2,
   FileText,
@@ -32,6 +33,7 @@ const OUTCOME_ICONS: Record<string, LucideIcon> = {
   ghosted: Ghost,
   cancelled: Ban,
   duplicate: Copy,
+  expired: Clock,
 }
 
 export type JobChip = {

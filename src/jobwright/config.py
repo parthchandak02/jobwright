@@ -341,6 +341,38 @@ def ensure_dirs():
     secure_dir(s.APP_DIR)
 
 
+# Mode for per-user files the API and the daily brief both read (profile.json,
+# searches.yaml, the resume, users.yaml). Privacy comes from the directory
+# (secure_dir: 0700, or 2770 in the shared setgid layout). Never 0600 here: on
+# the VPS chmod 0600 zeroes the ACL mask and the brief (another user) gets
+# PermissionError on its own profile (the Nov 2026 outage).
+SHARED_FILE_MODE = 0o660
+
+
+def write_text_atomic(path: Path, content: str | bytes) -> None:
+    """Atomically replace ``path`` (temp file in the same dir, then rename) with mode 0660."""
+    import tempfile
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(content.encode("utf-8") if isinstance(content, str) else content)
+        os.chmod(tmp, SHARED_FILE_MODE)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class ProfileUnreadableError(RuntimeError):
+    """profile.json exists but cannot be read or parsed (permissions, bad JSON)."""
+
+
 def write_private_text(path: Path, content: str) -> None:
     """Write a file with owner-only permissions (secrets, MCP configs)."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -378,13 +410,34 @@ def has_apply_agent() -> bool:
 
 def load_profile() -> dict:
     """Load user profile from ~/.jobwright/profile.json."""
-    import json
     path = _state().PROFILE_PATH
     if not path.exists():
         raise FileNotFoundError(
             f"Profile not found at {path}. Run `jobwright init` first."
         )
-    return json.loads(path.read_text(encoding="utf-8"))
+    return read_profile_file(path)
+
+
+def read_profile_file(path: Path) -> dict:
+    """Parse profile.json. Missing raises FileNotFoundError; any other failure
+    (permissions, bad JSON) raises ProfileUnreadableError naming the file and the error,
+    so callers that treat "missing" as "use defaults" never swallow a real outage."""
+    import json
+
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ProfileUnreadableError(f"cannot read {path}: {type(exc).__name__}: {exc.strerror or exc}") from exc
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise ProfileUnreadableError(f"cannot parse {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ProfileUnreadableError(f"cannot parse {path}: expected a JSON object")
+    return data
 
 
 def load_search_config() -> dict:

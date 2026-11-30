@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timezone
 
 from jobwright.config import load_profile, load_search_config
-from jobwright.database import get_connection, get_jobs_by_stage
+from jobwright.database import ANTI_CLOBBER_SQL, get_connection, get_jobs_by_stage
 from jobwright.labels import build_eval_set
 from jobwright.llm import flush_usage
 from jobwright.scoring.criteria import load_criteria
@@ -136,7 +136,7 @@ def score_job_list(
         try:
             profile = load_profile()
         except FileNotFoundError:
-            profile = None
+            profile = None  # truly missing only; unreadable raises ProfileUnreadableError
     if search_cfg is None:
         try:
             search_cfg = load_search_config()
@@ -189,13 +189,37 @@ def score_job_list(
 
 def run_scoring_v2(limit: int = 0, rescore: bool = False) -> dict:
     conn = get_connection()
+    jobs: list[dict] = []
     if rescore:
         query = "SELECT * FROM jobs WHERE full_description IS NOT NULL"
         rows = conn.execute(query + (" LIMIT ?" if limit > 0 else ""), (limit,) if limit > 0 else ()).fetchall()
         jobs = [dict(r) for r in rows]
-    else:
-        jobs = get_jobs_by_stage(conn=conn, stage="pending_score", limit=limit)
+    deferred = 0
+    if not rescore:
+        # Newest discovered first (get_jobs_by_stage order); the rest wait for the next run.
+        cap = max_per_run() if limit <= 0 else limit
+        jobs = get_jobs_by_stage(conn=conn, stage="pending_score", limit=cap)
+        if limit <= 0 and len(jobs) >= cap:
+            total = int(conn.execute(
+                f"SELECT COUNT(*) FROM jobs WHERE full_description IS NOT NULL AND fit_score IS NULL{ANTI_CLOBBER_SQL}"
+            ).fetchone()[0])
+            deferred = max(0, total - len(jobs))
+            if deferred:
+                log.info("Scoring cap %d: deferred %d older unscored jobs to later runs", cap, deferred)
     if not jobs:
         log.info("No unscored jobs with descriptions found.")
-        return {"scored": 0, "errors": 0, "elapsed": 0.0, "distribution": []}
-    return score_job_list(jobs, conn=conn, run_kind="rescore" if rescore else "pipeline")
+        return {"scored": 0, "errors": 0, "elapsed": 0.0, "distribution": [], "deferred": deferred}
+    out = score_job_list(jobs, conn=conn, run_kind="rescore" if rescore else "pipeline")
+    out["deferred"] = deferred
+    return out
+
+
+DEFAULT_MAX_PER_RUN = 1000
+
+
+def max_per_run() -> int:
+    """JOBWRIGHT_SCORE_MAX_PER_RUN (default 1000): rows scored per pipeline run at most."""
+    try:
+        return max(1, int(os.environ.get("JOBWRIGHT_SCORE_MAX_PER_RUN", DEFAULT_MAX_PER_RUN)))
+    except ValueError:
+        return DEFAULT_MAX_PER_RUN

@@ -119,7 +119,7 @@ def test_answer_bank_round_trip_and_classifier(env):
     assert "criminal_record" in [s.key for s in bank.missing()]
     profile = json.loads((env["dir"] / "profile.json").read_text())
     assert profile["personal"]["full_name"] == "Alex Rivera"  # other keys kept
-    assert stat.S_IMODE(os.stat(env["dir"] / "profile.json").st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(env["dir"] / "profile.json").st_mode) == 0o660
     cases = {
         "Will you now or in the future require sponsorship for employment visa status?": "requires_sponsorship",
         "Are you legally authorized to work in the United States?": "work_authorized",

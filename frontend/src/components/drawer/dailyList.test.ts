@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { dailyListFor, isRecentList, latestRecentList, listDayLabel } from './dailyList'
+import { dailyListFor, isRecentList, latestList, latestRecentList, listDayLabel, listFromLabel } from './dailyList'
 
 const MON = '2026-11-16T15:00:00.000000+00:00'
 const SUN = '2026-11-22T15:00:00.000000+00:00'
@@ -102,5 +102,24 @@ describe('latestRecentList (Today\'s list filter)', () => {
     expect(latestRecentList([job('a', MON, 9)], new Date('2026-11-30T09:00:00Z'))).toBeNull()
     expect(latestRecentList([job('a', null, 9), job('b', 'not a date', 8)], now)).toBeNull()
     expect(latestRecentList([], now)).toBeNull()
+  })
+})
+
+describe('latestList (the WhatsApp link always shows the newest list)', () => {
+  it('returns the newest send even when it is older than a week', () => {
+    const old = [job('a', MON, 9), job('b', MON, 8), job('c', null, 9)]
+    expect(latestRecentList(old, new Date('2026-11-30T09:00:00Z'))).toBeNull()
+    expect(latestList(old)).toBe(MON)
+    expect(old.filter((j) => j.whatsapp_notified_at === latestList(old)).map((j) => j.job_id)).toEqual(['a', 'b'])
+  })
+
+  it('picks the newest of several sends and is null when nothing was sent', () => {
+    expect(latestList([job('a', MON, 9), job('b', SUN, 8)])).toBe(SUN)
+    expect(latestList([job('a', null, 9), job('b', 'not a date', 8)])).toBeNull()
+    expect(latestList([])).toBeNull()
+  })
+
+  it('labels an old list with its date', () => {
+    expect(listFromLabel('2026-11-16T15:00:00Z', 'en-US')).toBe('List from Nov 16')
   })
 })

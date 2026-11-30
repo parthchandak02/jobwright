@@ -85,6 +85,11 @@ def save_pdf_with_markdown(data: bytes, pdf_path: Path, md_path: Path) -> str:
             raise PdfUploadError("Could not read that PDF. Try exporting it again.") from exc
         # Written after the PDF, so the cache is never older than the PDF it describes.
         tmp_md.write_text(text, encoding="utf-8")
+        # mkstemp makes 0600; the brief (another user on the VPS) must read the resume too.
+        from jobwright.config import SHARED_FILE_MODE
+
+        os.chmod(tmp_pdf, SHARED_FILE_MODE)
+        os.chmod(tmp_md, SHARED_FILE_MODE)
         os.replace(tmp_pdf, pdf_path)
         os.replace(tmp_md, md_path)
     finally:

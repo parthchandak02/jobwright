@@ -35,9 +35,7 @@ from __future__ import annotations
 
 import fcntl
 import json
-import os
 import re
-import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -409,19 +407,9 @@ def _read_profile() -> dict:
 
 
 def _write_profile(profile: dict) -> None:
-    path = _profile_path()
-    fd, tmp = tempfile.mkstemp(prefix=".profile.", suffix=".json", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(profile, indent=2, ensure_ascii=False) + "\n")
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    from jobwright.config import write_text_atomic
+
+    write_text_atomic(_profile_path(), json.dumps(profile, indent=2, ensure_ascii=False) + "\n")
 
 
 def _empty_bank() -> dict:

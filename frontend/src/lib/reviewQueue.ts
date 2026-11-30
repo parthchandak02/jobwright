@@ -8,12 +8,23 @@ export type ReviewFilter = 'strong' | 'all'
 /** "Strong only" chip: the same 7+ line as the score pill's "Strong". */
 export const STRONG_MIN = 7
 
-/** Backlog jobs the person hasn't rated yet. */
-export function isReviewable(job: Pick<JobCard, 'funnel_stage' | 'user_fit_score'>): boolean {
-  return (job.funnel_stage || 'backlog') === 'backlog' && job.user_fit_score == null
+/**
+ * The daily list's floor: only jobs scored this or higher are worth her time, so Review (and its
+ * badge) holds just those. Unscored jobs never count.
+ */
+export const REVIEW_FLOOR = 7
+
+/** Unrated Backlog jobs scored at or above the daily-list floor. */
+export function isReviewable(job: Pick<JobCard, 'funnel_stage' | 'user_fit_score' | 'fit_score'>): boolean {
+  return (
+    (job.funnel_stage || 'backlog') === 'backlog' &&
+    job.user_fit_score == null &&
+    job.fit_score != null &&
+    job.fit_score >= REVIEW_FLOOR
+  )
 }
 
-/** Best AI score first (unscored last), then more confident, then newest. */
+/** Best AI score first, then more confident, then newest. */
 export function compareForReview(a: JobCard, b: JobCard): number {
   const sa = a.fit_score ?? -1
   const sb = b.fit_score ?? -1
@@ -24,13 +35,13 @@ export function compareForReview(a: JobCard, b: JobCard): number {
   return (b.discovered_at || '').localeCompare(a.discovered_at || '')
 }
 
-/** Unrated Backlog jobs in review order. */
+/** Unrated Backlog jobs at or above the floor, in review order. */
 export function buildQueue(board: BoardResponse | null): JobCard[] {
   if (!board) return []
   return (board.columns.backlog || []).filter(isReviewable).sort(compareForReview)
 }
 
-/** How many Backlog jobs still need a look (the board's "Review N" button). */
+/** How many floor-or-better Backlog jobs still need a look (the "Review N" badge). */
 export function reviewCount(board: BoardResponse | null): number {
   if (!board) return 0
   return (board.columns.backlog || []).reduce((n, j) => n + (isReviewable(j) ? 1 : 0), 0)

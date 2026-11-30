@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from jobwright import config
 from jobwright.database import get_connection, job_id_for_url
 from jobwright.followups import format_followups
-from jobwright.notify import MAX_FOLLOWUPS, _notify_threshold, followup_appendix, public_base_url, send_via_hermes
+from jobwright.notify import MAX_FOLLOWUPS, NOTIFY_FLOOR, followup_appendix, public_base_url, send_via_hermes
 from jobwright.users import get_user, list_users
 
 TOP_OPEN = 3
@@ -74,10 +74,7 @@ def collect(conn: sqlite3.Connection, days: int = 7, now: datetime | None = None
     """Numbers for the last ``days`` days from the active user's DB."""
     now = now or datetime.now(UTC)
     since = (now - timedelta(days=days)).isoformat()
-    try:
-        threshold = _notify_threshold()
-    except Exception:
-        threshold = 7
+    threshold = NOTIFY_FLOOR  # same floor as the daily list
     return {
         "days": days,
         "start": (now - timedelta(days=days)).date().isoformat(),

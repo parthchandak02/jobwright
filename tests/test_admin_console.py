@@ -172,7 +172,7 @@ def test_patch_threshold_keeps_derived(console):
     criteria = load_criteria(profile)
     assert criteria.derived and criteria.notify_threshold == 6
     with config.user_context("ann"):
-        assert config.PROFILE_PATH.stat().st_mode & 0o777 == 0o600
+        assert config.PROFILE_PATH.stat().st_mode & 0o777 == 0o660
 
 
 def test_patch_registry_fields_and_validation(console):

@@ -21,12 +21,24 @@ def ops_brief_report(
     bootstrap()
     from pathlib import Path as _Path
 
-    from jobwright.ops import build_brief_report, deliver, write_health
+    from jobwright.ops import build_brief_report, decide_brief_alert, deliver, save_alert_state, write_health
 
     rep = build_brief_report(_Path(status_file) if status_file else None)
     write_health(rep)
     console.print(rep.text())
-    console.print(f"[dim]{deliver(rep, force=force)}[/dim]")
+    if force:
+        console.print(f"[dim]{deliver(rep, force=True)}[/dim]")
+        return
+    # Alert on change, not every day (logs/ops_alert_state.json; see decide_brief_alert).
+    alert, state = decide_brief_alert(rep)
+    if alert is None:
+        save_alert_state(state)
+        console.print("[dim]no alert (same as last report)[/dim]" if rep.level != "ok" else "[dim]ok (no alert)[/dim]")
+        return
+    result = deliver(alert, force=alert.level == "ok")
+    console.print(f"[dim]{result}[/dim]")
+    if getattr(result, "delivered", False):
+        save_alert_state(state)  # not delivered: the same alert is tried again on the next report
 
 
 @ops_app.command("watchdog")
