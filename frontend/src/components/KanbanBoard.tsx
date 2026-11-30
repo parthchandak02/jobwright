@@ -314,7 +314,7 @@ export function KanbanBoard({
             stage={stage}
             label={STAGE_LABELS[stage] || stage}
             jobs={columns[stage] || NO_JOBS}
-            total={stage === 'closed' ? board.closed_total : undefined}
+            total={stage === 'closed' ? board.closed_total : stage === 'backlog' ? board.backlog_total : undefined}
             isDropTarget={dropTargetStage === stage}
             isDragging={!!activeCard}
             searching={searching}

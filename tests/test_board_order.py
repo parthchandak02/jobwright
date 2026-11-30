@@ -134,3 +134,20 @@ def test_reorder_rejects_unknown_stage(api_client):
 def test_reorder_empty_lane_is_ok(api_client, stage):
     r = api_client.post("/api/board/reorder", json={"stage": stage, "job_ids": []})
     assert r.status_code == 200
+
+
+def test_backlog_is_capped_best_first_with_true_total(api_client, monkeypatch):
+    """A huge Backlog crashed phone browsers: the board sends the best few, counts every job."""
+    import jobwright.web.routers.board as board_router
+
+    monkeypatch.setattr(board_router, "BACKLOG_ON_BOARD", 2)
+    low, top, mid = _add("low", 3), _add("top", 9), _add("mid", 7)
+    listed = _add("listed", 5)
+    conn = get_connection()
+    conn.execute("UPDATE jobs SET whatsapp_notified_at = datetime('now') WHERE job_id = ?", (listed,))
+    conn.commit()
+    board = api_client.get("/api/board").json()
+    shown = [c["job_id"] for c in board["columns"]["backlog"]]
+    assert shown == [listed, top]  # today's WhatsApp list first, then the best score
+    assert low not in shown and mid not in shown
+    assert board["backlog_total"] == board["stage_counts"]["backlog"] >= 4

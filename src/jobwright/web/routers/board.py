@@ -160,6 +160,10 @@ def _row_to_card(row, followup_days: int | None = None) -> dict:
 
 
 CLOSED_ON_BOARD = 150
+# Backlog can hold thousands of jobs (one profile reached ~9,000); sending them all crashed
+# phone browsers (13.5 MB JSON, ~240k DOM nodes). The board gets the best few hundred, recent
+# WhatsApp list jobs first; search (GET /api/search) still reaches every job.
+BACKLOG_ON_BOARD = 300
 
 # Default lane order before hand placement: best match first (open lanes),
 # most recently touched first (closed).
@@ -224,7 +228,7 @@ def _board_columns(conn) -> str:
 
 @router.get("/board")
 def get_board() -> dict:
-    """Every open job plus the most recently closed ones (closed history is long)."""
+    """Open jobs: every card past Backlog, the best ``BACKLOG_ON_BOARD`` Backlog cards and the newest closed ones."""
     from jobwright.followups import LAST_CHANGE_SQL, resolve_days
 
     conn = get_connection()
@@ -232,16 +236,26 @@ def get_board() -> dict:
     cols = _board_columns(conn)
     rows = conn.execute(
         f"SELECT {cols}, {LAST_CHANGE_SQL} AS last_stage_at FROM jobs "
-        "WHERE COALESCE(funnel_stage, 'backlog') != 'closed' "
+        "WHERE COALESCE(funnel_stage, 'backlog') NOT IN ('closed', 'backlog') "
         f"{_OPEN_ORDER}"
     ).fetchall()
+    backlog = conn.execute(
+        f"SELECT {cols}, {LAST_CHANGE_SQL} AS last_stage_at FROM jobs "
+        "WHERE COALESCE(funnel_stage, 'backlog') = 'backlog' "
+        "ORDER BY (whatsapp_notified_at IS NOT NULL AND whatsapp_notified_at >= datetime('now', '-14 days')) DESC, "
+        "COALESCE(user_fit_score, fit_score) DESC NULLS LAST, discovered_at DESC LIMIT ?",
+        (BACKLOG_ON_BOARD,),
+    ).fetchall()
+    backlog_total = conn.execute(
+        "SELECT COUNT(*) FROM jobs WHERE COALESCE(funnel_stage, 'backlog') = 'backlog'"
+    ).fetchone()[0]
     closed = conn.execute(
         f"SELECT {cols} FROM jobs WHERE funnel_stage = 'closed' {_CLOSED_ORDER} LIMIT ?",
         (CLOSED_ON_BOARD,),
     ).fetchall()
     closed_total = conn.execute("SELECT COUNT(*) FROM jobs WHERE funnel_stage = 'closed'").fetchone()[0]
     columns = {stage: [] for stage in FUNNEL_STAGES}
-    for row in [*rows, *closed]:
+    for row in [*rows, *backlog, *closed]:
         card = _row_to_card(row, days)
         stage = card["funnel_stage"] if card["funnel_stage"] in columns else "backlog"
         columns[stage].append(card)
@@ -249,11 +263,13 @@ def get_board() -> dict:
         columns[stage] = _by_position(cards, lambda c: c["board_position"])
     stage_counts = {stage: len(cards) for stage, cards in columns.items()}
     stage_counts["closed"] = closed_total
+    stage_counts["backlog"] = backlog_total
     return {
         "stages": list(FUNNEL_STAGES),
         "columns": columns,
         "total": sum(len(v) for v in columns.values()),
         "closed_total": closed_total,
+        "backlog_total": backlog_total,
         "stage_counts": stage_counts,
     }
 

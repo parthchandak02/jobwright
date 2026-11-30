@@ -37,6 +37,7 @@ function withCounts(board: BoardResponse): BoardResponse {
   const counts: Record<string, number> = {}
   for (const stage of board.stages) counts[stage] = (board.columns[stage] || []).length
   if (board.closed_total != null) counts.closed = board.closed_total
+  if (board.backlog_total != null) counts.backlog = board.backlog_total
   return {
     ...board,
     total: Object.values(board.columns).reduce((n, cards) => n + cards.length, 0),
@@ -60,7 +61,12 @@ export function placeCard(board: BoardResponse, card: JobCard, toStage: string, 
     if (toStage === 'closed') closed += 1
     else if (fromStage === 'closed') closed = Math.max(0, closed - 1)
   }
-  return withCounts({ ...board, columns, closed_total: closed })
+  let backlog = board.backlog_total
+  if (backlog != null && fromStage !== toStage) {
+    if (toStage === 'backlog') backlog += 1
+    else if (fromStage === 'backlog') backlog = Math.max(0, backlog - 1)
+  }
+  return withCounts({ ...board, columns, closed_total: closed, backlog_total: backlog })
 }
 
 /** Swap in a fresh copy of a card; if its lane changed, it moves to the top of the new lane. */

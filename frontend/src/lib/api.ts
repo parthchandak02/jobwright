@@ -155,7 +155,9 @@ export type BoardResponse = {
   columns: Record<string, JobCard[]>
   total: number
   closed_total?: number
-  /** Jobs per lane (closed counts every closed job, not just the ones shown). */
+  /** Every Backlog job; the board only carries the best few hundred (search reaches the rest). */
+  backlog_total?: number
+  /** Jobs per lane (closed and backlog count every job, not just the ones shown). */
   stage_counts?: Record<string, number>
 }
 
