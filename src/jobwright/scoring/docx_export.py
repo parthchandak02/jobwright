@@ -11,7 +11,7 @@ from pathlib import Path
 
 from jobwright.database import get_connection
 from jobwright.scoring.materials_format import normalize_for_structured_parse, resolve_material_path
-from jobwright.scoring.pdf import parse_entries, parse_resume, parse_skills
+from jobwright.scoring.pdf import has_resume_section, parse_entries, parse_resume, parse_skills
 
 log = logging.getLogger(__name__)
 
@@ -34,11 +34,12 @@ def _write_structured_docx(text: str, output_path: Path) -> Path:
     from docx import Document
     from docx.shared import Pt
 
-    resume = parse_resume(normalize_for_structured_parse(text))
+    normalized = normalize_for_structured_parse(text)
+    resume = parse_resume(normalized)
     doc = Document()
 
     sections = resume.get("sections") or {}
-    if not sections:
+    if not has_resume_section(normalized):
         # Plain cover letter / unstructured text
         for para in text.strip().split("\n\n"):
             para = para.strip()
