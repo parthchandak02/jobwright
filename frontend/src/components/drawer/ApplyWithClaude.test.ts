@@ -49,7 +49,7 @@ const CONNECTED_STATUS: ConnectorStatus = {
 
 const DISCONNECTED_STATUS: ConnectorStatus = { ...CONNECTED_STATUS, clients: [] }
 
-const renderHelper = (job: Pick<JobCard, 'job_id' | 'title' | 'company'> = FAKE_JOB) =>
+const renderHelper = (job: Parameters<typeof ApplyWithClaude>[0]['job'] = FAKE_JOB) =>
   render(createElement(MemoryRouter, null, createElement(ApplyWithClaude, { job })))
 
 beforeEach(() => {
@@ -64,7 +64,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('ApplyWithClaude', () => {
-  it('renders collapsed by default and expands to show a copyable prompt and Open Claude link when connected', async () => {
+  it('renders collapsed by default and expands to show a copyable prompt, Open posting, and Open Claude link when connected', async () => {
     const { rerender } = renderHelper()
     await act(async () => { await Promise.resolve() })
 
@@ -80,9 +80,16 @@ describe('ApplyWithClaude', () => {
     expect(screen.getByText(expectedPrompt)).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Connect Claude' })).toBeNull()
 
+    const postingLink = screen.getByRole('link', { name: 'Open posting' })
+    expect(postingLink.getAttribute('href')).toBe('https://jobs.example.com/1')
+    expect(postingLink.getAttribute('target')).toBe('_blank')
+    expect(postingLink.getAttribute('rel')).toBe('noreferrer')
+    expect(postingLink.querySelector('svg')).not.toBeNull()
+
     const openLink = screen.getByRole('link', { name: 'Open Claude' })
     expect(openLink.getAttribute('href')).toBe('https://claude.ai/new')
     expect(openLink.getAttribute('target')).toBe('_blank')
+    expect(openLink.getAttribute('rel')).toBe('noreferrer')
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy prompt' })); await Promise.resolve() })
     expect(writeClipboardText).toHaveBeenCalledWith(expectedPrompt)
@@ -96,6 +103,44 @@ describe('ApplyWithClaude', () => {
     expect(screen.getByRole('button', { name: 'Apply with Claude' }).getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('prefers application_url over url for Open posting and falls back to url', async () => {
+    const { rerender } = renderHelper({
+      ...FAKE_JOB,
+      application_url: 'https://boards.greenhouse.io/northwind/jobs/42',
+      url: 'https://www.linkedin.com/jobs/view/1',
+    })
+    await act(async () => { await Promise.resolve() })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply with Claude' }))
+    expect(screen.getByRole('link', { name: 'Open posting' }).getAttribute('href')).toBe(
+      'https://boards.greenhouse.io/northwind/jobs/42',
+    )
+
+    rerender(createElement(MemoryRouter, null, createElement(ApplyWithClaude, {
+      job: { ...FAKE_JOB, job_id: 'fallback123', application_url: null, url: 'https://jobs.example.com/fallback' },
+    })))
+    await act(async () => { await Promise.resolve() })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply with Claude' }))
+    expect(screen.getByRole('link', { name: 'Open posting' }).getAttribute('href')).toBe(
+      'https://jobs.example.com/fallback',
+    )
+  })
+
+  it('hides Open posting gracefully when no posting URL is present', async () => {
+    renderHelper({
+      job_id: 'nourl123456',
+      title: 'Product Designer',
+      company: 'Quiet Co',
+      application_url: null,
+      url: '',
+    })
+    await act(async () => { await Promise.resolve() })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Apply with Claude' }))
+    expect(screen.queryByRole('link', { name: 'Open posting' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Open Claude' })).toBeTruthy()
+  })
+
   it('shows a link to /profile?tab=claude when no client is connected', async () => {
     getConnector.mockResolvedValue(DISCONNECTED_STATUS)
     renderHelper()
@@ -106,6 +151,7 @@ describe('ApplyWithClaude', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('link', { name: 'Connect Claude' }).getAttribute('href')).toBe('/profile?tab=claude')
     expect(screen.queryByRole('link', { name: 'Open Claude' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Open posting' })).toBeNull()
     expect(screen.queryByText(/start_application/)).toBeNull()
   })
 

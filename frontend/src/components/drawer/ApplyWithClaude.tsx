@@ -3,13 +3,16 @@ import { Check, ChevronDown, Copy, ExternalLink, MessagesSquare } from 'lucide-r
 import { Link } from 'react-router-dom'
 import { toast } from 'sonner'
 import { DrawerSection } from '@/components/DrawerSection'
+import { listingHref } from '@/components/JobSummary'
 import { Button } from '@/components/ui/button'
 import { getConnector, type ConnectorStatus, type JobCard } from '@/lib/api'
 import { buildApplyPrompt, CLAUDE_NEW_CHAT_URL } from '@/lib/claudeGuide'
 import { writeClipboardText } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 
-type Props = { job: Pick<JobCard, 'job_id' | 'title' | 'company'> }
+type Props = {
+  job: Pick<JobCard, 'job_id' | 'title' | 'company'> & Partial<Pick<JobCard, 'application_url' | 'url'>>
+}
 
 /** Collapsed-by-default helper to start a Claude apply session for the open job. */
 export function ApplyWithClaude({ job }: Props) {
@@ -19,6 +22,7 @@ export function ApplyWithClaude({ job }: Props) {
   const timerRef = useRef<number | undefined>(undefined)
 
   const prompt = useMemo(() => buildApplyPrompt(job), [job])
+  const postingHref = listingHref(job)
   const connected = (connector?.clients.length ?? 0) > 0
 
   useEffect(() => {
@@ -68,7 +72,14 @@ export function ApplyWithClaude({ job }: Props) {
                 <span aria-live="polite">{copied ? 'Copied' : 'Copy prompt'}</span>
               </Button>
             </div>
-            <div className="flex items-center justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {postingHref ? (
+                <Button asChild size="sm" variant="secondary">
+                  <a href={postingHref} target="_blank" rel="noreferrer">
+                    Open posting <ExternalLink className="size-3.5" aria-hidden />
+                  </a>
+                </Button>
+              ) : null}
               <Button asChild size="sm" variant="secondary">
                 <a href={CLAUDE_NEW_CHAT_URL} target="_blank" rel="noreferrer">
                   Open Claude <ExternalLink className="size-3.5" aria-hidden />
