@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { dailyListFor, isRecentList, latestList, latestRecentList, listDayLabel, listFromLabel } from './dailyList'
+import { dailyListFor, dailyListRemaining, isRecentList, latestList, latestRecentList, listDayLabel, listFromLabel } from './dailyList'
 
 const MON = '2026-11-16T15:00:00.000000+00:00'
 const SUN = '2026-11-22T15:00:00.000000+00:00'
@@ -121,5 +121,38 @@ describe('latestList (the WhatsApp link always shows the newest list)', () => {
 
   it('labels an old list with its date', () => {
     expect(listFromLabel('2026-11-16T15:00:00Z', 'en-US')).toBe('List from Nov 16')
+  })
+})
+
+describe('dailyListRemaining', () => {
+  it('counts only backlog and prepare jobs on the active WhatsApp list', () => {
+    const board = [
+      job('a', SUN, 9, 'backlog'),
+      job('b', SUN, 8, 'prepare'),
+      job('c', SUN, 8, 'applied'),
+      job('d', SUN, 7, 'in_progress'),
+      job('e', SUN, 7, 'offer'),
+      job('f', SUN, 6, 'closed'),
+      job('x', MON, 9, 'backlog'),
+      job('z', null, 9, 'prepare'),
+    ]
+    expect(dailyListRemaining(board, SUN)).toBe(2)
+  })
+
+  it('returns 0 when every job on the list is applied, interviewing, offer, or closed', () => {
+    const board = [
+      job('a', SUN, 9, 'applied'),
+      job('b', SUN, 8, 'in_progress'),
+      job('c', SUN, 7, 'offer'),
+      job('d', SUN, 6, 'closed'),
+    ]
+    expect(dailyListRemaining(board, SUN)).toBe(0)
+  })
+
+  it('returns 0 when sentAt is missing or empty', () => {
+    const board = [job('a', SUN, 9, 'backlog')]
+    expect(dailyListRemaining(board, null)).toBe(0)
+    expect(dailyListRemaining(board, undefined)).toBe(0)
+    expect(dailyListRemaining([], SUN)).toBe(0)
   })
 })
