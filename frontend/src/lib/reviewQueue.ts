@@ -1,4 +1,7 @@
+import { dailyListFor, latestRecentList } from '@/components/drawer/dailyList'
 import type { BoardResponse, JobCard } from '@/lib/api'
+
+type ListedJob = Pick<JobCard, 'job_id' | 'whatsapp_notified_at' | 'funnel_stage' | 'fit_score' | 'title'>
 
 /** Quick review (`/review`): one Backlog job at a time, best match first. Pure helpers. */
 
@@ -33,6 +36,25 @@ export function compareForReview(a: JobCard, b: JobCard): number {
   const cb = b.score_confidence ?? 0
   if (ca !== cb) return cb - ca
   return (b.discovered_at || '').localeCompare(a.discovered_at || '')
+}
+
+/**
+ * "Daily list: 2 of 5" when this job shares the newest WhatsApp send from the last 7 days.
+ * Null for every other job, including ones from an older send.
+ */
+export function dailyListProgressLabel(
+  jobs: ListedJob[],
+  jobId: string | null | undefined,
+  now: Date = new Date(),
+): string | null {
+  if (!jobId) return null
+  const latest = latestRecentList(jobs, now)
+  if (!latest) return null
+  const open = jobs.find((j) => j.job_id === jobId)
+  if (open?.whatsapp_notified_at !== latest) return null
+  const list = dailyListFor(jobs, jobId)
+  if (!list) return null
+  return `Daily list: ${list.position} of ${list.total}`
 }
 
 /** Unrated Backlog jobs at or above the floor, in review order. */
