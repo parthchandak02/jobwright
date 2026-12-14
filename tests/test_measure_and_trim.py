@@ -259,8 +259,18 @@ def test_stale_postings_alone_send_the_quiet_note(profile, monkeypatch):
 
 # 5. Dead-man at one day ------------------------------------------------------------------------------
 
-def test_nothing_sent_for_one_day_fails(profile, tmp_path):
-    _add(profile, "https://example.com/a", discovered_at=_ago(10), whatsapp_notified_at=_ago(1.2))
+def test_nothing_sent_for_one_day_fails(profile, tmp_path, monkeypatch):
+    fixed = datetime(2026, 11, 29, 12, 0)
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed if tz is None else fixed.astimezone(tz)
+
+    monkeypatch.setattr(ops, "datetime", _Clock)
+    monkeypatch.setattr(metrics, "datetime", _Clock)
+    now = fixed.astimezone()
+    _add(profile, "https://example.com/a", discovered_at=_ago(10, now), whatsapp_notified_at=_ago(1.2, now))
     config.LOG_DIR.mkdir(parents=True, exist_ok=True)
     (config.LOG_DIR / "last_run.json").write_text(json.dumps({"errors": {}, "stages": []}))
     status = tmp_path / "BRIEF_STATUS_x"
@@ -268,7 +278,7 @@ def test_nothing_sent_for_one_day_fails(profile, tmp_path):
     rep = ops.build_brief_report(status)
     assert rep.level == "fail" and any("nothing sent to the person for 1 day" in line for _, line in rep.problems)
     # A quiet-day note today counts as sent.
-    (config.LOG_DIR / notify.QUIET_DAY_FILE).write_text(json.dumps({"date": date.today().isoformat()}))
+    (config.LOG_DIR / notify.QUIET_DAY_FILE).write_text(json.dumps({"date": fixed.date().isoformat()}))
     rep = ops.build_brief_report(status)
     assert not any("nothing sent" in line for _, line in rep.problems)
     assert any(line.startswith("7d use: ") for line in rep.lines)
