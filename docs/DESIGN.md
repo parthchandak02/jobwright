@@ -51,6 +51,7 @@ apply), or fix a setting. Every screen should make its one job obvious.
 
 ## Lessons (newest first)
 
+- 2026-12-01: Apply with Claude inside the job drawer offers a secondary "Open posting" link next to "Open Claude" (reusing `listingHref` so `application_url` beats `url`, hidden when absent) so someone using Claude in Chrome can open both tabs from the same section without scrolling back to the top action bar.
 - 2026-12-01: Quick review shows a quiet line, "Daily list: 2 of 5", under the queue count only when the job on screen is on the newest WhatsApp list from the last 7 days. Other backlog jobs leave the line out. The "1 of 40" count stays the whole review queue.
 - 2026-11-30: Logo is the folded page (Parth chose it from 7 options): a page with a turned top-right corner and a check, 2.25 stroke on a 32 grid, white on #3664be for app icons. One drawing everywhere: `BrandLogo.tsx`, `favicon.svg`, `favicon.ico`, the PNG icons (generated, not hand-edited). Look at icons at 512 px before shipping; a corner flaw invisible at 32 px showed on the home-screen size.
 - 2026-11-30: A count in the header is the true number of jobs (the sum of each lane's total from the server), not the cards the page loaded. Backlog sends at most 300 cards, so counting loaded cards showed 300 for a lane of 900; a search or filter still counts the matches shown.
