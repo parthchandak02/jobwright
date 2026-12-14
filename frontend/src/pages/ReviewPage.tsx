@@ -16,6 +16,7 @@ import { useNotAFitReasons } from '@/lib/reasons'
 import {
   buildQueue,
   clearSkips,
+  dailyListProgressLabel,
   keyAction,
   mergeQueue,
   reviewPosition,
@@ -61,6 +62,21 @@ function loadSession(key: string): Session {
 
 function plural(n: number, one: string, many = `${one}s`) {
   return `${n.toLocaleString()} ${n === 1 ? one : many}`
+}
+
+/** Every card on the board, once. The daily list includes jobs outside the review queue. */
+function listedJobs(board: BoardResponse | null): JobCard[] {
+  if (!board) return []
+  const seen = new Set<string>()
+  const out: JobCard[] = []
+  for (const column of Object.values(board.columns)) {
+    for (const card of column) {
+      if (seen.has(card.job_id)) continue
+      seen.add(card.job_id)
+      out.push(card)
+    }
+  }
+  return out
 }
 
 /** Keys the focused element needs for itself: typing anywhere, arrows inside a toggle group. */
@@ -177,6 +193,10 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
   const pos = reviewPosition(ids, known, answers, 'all')
   const job = pos.current ? jobs[pos.current] : undefined
   const counts = sessionCounts(answers)
+  const listLabel = useMemo(
+    () => (job ? dailyListProgressLabel(listedJobs(board), job.job_id) : null),
+    [board, job],
+  )
 
   // Descriptions: load the current job and prefetch the next two.
   const nextIds = upcoming(ids, known, answers, 'all', 2)
@@ -412,15 +432,18 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
   } else {
     body = (
       <>
-        <div className="mb-3 flex items-center justify-between gap-3 md:mb-2">
-          <p className="text-label text-foreground tabular-nums md:order-first" aria-live="polite">
-            {pos.number.toLocaleString()} of {pos.total.toLocaleString()}
-          </p>
-          <p className="text-caption text-muted-foreground tabular-nums max-md:hidden">
-            {counts.interested ? `${counts.interested} interested` : null}
-            {counts.interested && counts.not_for_me ? ' · ' : null}
-            {counts.not_for_me ? `${counts.not_for_me} not for me` : null}
-          </p>
+        <div className="mb-3 md:mb-2" aria-live="polite">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-label text-foreground tabular-nums">
+              {pos.number.toLocaleString()} of {pos.total.toLocaleString()}
+            </p>
+            <p className="text-caption text-muted-foreground tabular-nums max-md:hidden">
+              {counts.interested ? `${counts.interested} interested` : null}
+              {counts.interested && counts.not_for_me ? ' · ' : null}
+              {counts.not_for_me ? `${counts.not_for_me} not for me` : null}
+            </p>
+          </div>
+          {listLabel ? <p className="mt-1 text-caption tabular-nums text-muted-foreground">{listLabel}</p> : null}
         </div>
         <Bar value={pos.answered} max={pos.total} />
 

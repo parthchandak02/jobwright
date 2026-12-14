@@ -4,6 +4,7 @@ import type { BoardResponse, JobCard } from '@/lib/api'
 import {
   buildQueue,
   clearSkips,
+  dailyListProgressLabel,
   isReviewable,
   keyAction,
   mergeQueue,
@@ -57,6 +58,36 @@ describe('buildQueue', () => {
   it('is empty without a board', () => {
     expect(buildQueue(null)).toEqual([])
     expect(reviewCount(null)).toBe(0)
+  })
+})
+
+describe('dailyListProgressLabel', () => {
+  const now = new Date('2026-11-23T09:00:00Z')
+  const latest = '2026-11-22T15:00:00.000000+00:00'
+  const older = '2026-11-16T15:00:00.000000+00:00'
+  const stale = '2026-11-01T15:00:00.000000+00:00'
+  const jobs = [
+    job({ job_id: 'prep', fit_score: 9, funnel_stage: 'prepare', whatsapp_notified_at: latest, title: 'Director' }),
+    job({ job_id: 'on-list', fit_score: 8, whatsapp_notified_at: latest, title: 'Program Manager' }),
+    job({ job_id: 'also', fit_score: 7, whatsapp_notified_at: latest, title: 'Lead' }),
+    job({ job_id: 'plain', fit_score: 8, whatsapp_notified_at: null, title: 'Analyst' }),
+    job({ job_id: 'older', fit_score: 8, whatsapp_notified_at: older, title: 'Older send' }),
+  ]
+
+  it('names the place of a job on the latest recent list', () => {
+    expect(dailyListProgressLabel(jobs, 'on-list', now)).toBe('Daily list: 2 of 3')
+  })
+
+  it('omits backlog jobs that are not on that send', () => {
+    expect(dailyListProgressLabel(jobs, 'plain', now)).toBeNull()
+    expect(dailyListProgressLabel(jobs, 'older', now)).toBeNull()
+    expect(dailyListProgressLabel(jobs, 'missing', now)).toBeNull()
+    expect(dailyListProgressLabel(jobs, null, now)).toBeNull()
+  })
+
+  it('omits a list older than a week', () => {
+    const old = [job({ job_id: 'a', fit_score: 9, whatsapp_notified_at: stale })]
+    expect(dailyListProgressLabel(old, 'a', now)).toBeNull()
   })
 })
 

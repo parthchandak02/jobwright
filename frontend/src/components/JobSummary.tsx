@@ -25,10 +25,14 @@ type Props = {
   stage?: string
 }
 
-export function listingHref(job: JobCard): string | null {
-  const raw = (job.application_url || job.url || '').trim()
-  if (!raw || raw === 'None' || raw === 'null') return null
-  return raw
+function cleanHref(raw: string | null | undefined): string | null {
+  const s = (raw || '').trim()
+  if (!s || s === 'None' || s === 'null') return null
+  return s
+}
+
+export function listingHref(job: Partial<Pick<JobCard, 'application_url' | 'url'>>): string | null {
+  return cleanHref(job.application_url) ?? cleanHref(job.url)
 }
 
 /** True when a link goes to LinkedIn, where apply is blocked: Open posting should go to the employer instead. */
