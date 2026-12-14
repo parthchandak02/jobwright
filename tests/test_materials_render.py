@@ -232,6 +232,26 @@ def test_docx_cover_letter_keeps_every_paragraph(tmp_path: Path):
     ]
 
 
+def test_docx_cover_letter_keeps_an_all_caps_signature(tmp_path: Path):
+    from docx import Document
+
+    src = tmp_path / "letter.md"
+    src.write_text(
+        "Dear Hiring Manager,\n\n"
+        "I led the grant program at Example Org.\n\n"
+        "Best,\n"
+        "ALEX RIVERA\n",
+        encoding="utf-8",
+    )
+    doc = Document(str(material_to_docx(src)))
+    assert [p.text for p in doc.paragraphs] == [
+        "Dear Hiring Manager,",
+        "I led the grant program at Example Org.",
+        "Best,\nALEX RIVERA",
+    ]
+    assert not any(p.style.name.startswith("Heading") for p in doc.paragraphs)
+
+
 def test_convert_to_pdf_cover_letter_renders_paragraphs_not_resume_header(tmp_path: Path):
     src = tmp_path / "letter_CL.md"
     src.write_text(
@@ -256,6 +276,23 @@ def test_convert_to_pdf_cover_letter_renders_paragraphs_not_resume_header(tmp_pa
     ):
         assert piece in html, piece
 
+
+def test_cover_letter_with_all_caps_signature_stays_a_letter(tmp_path: Path):
+    """An all-caps sign-off is a name, not a resume section heading."""
+    src = tmp_path / "letter_CL.md"
+    src.write_text(
+        "Dear Hiring Manager,\n\n"
+        "I led the grant program at Example Org.\n\n"
+        "Best,\n"
+        "ALEX RIVERA\n",
+        encoding="utf-8",
+    )
+    html = pdf_mod.convert_to_pdf(src, html_only=True).read_text(encoding="utf-8")
+    assert '<div class="header">' not in html
+    assert '<div class="name">' not in html
+    assert "Dear Hiring Manager," in html
+    assert "I led the grant program at Example Org." in html
+    assert "ALEX RIVERA" in html
 
 
 def test_batch_convert_skips_covers_sidecars_and_existing_pdfs(monkeypatch, tmp_path: Path):
