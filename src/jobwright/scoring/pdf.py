@@ -34,6 +34,15 @@ def _is_section_header(stripped: str) -> bool:
     )
 
 
+def has_resume_section(text: str) -> bool:
+    """True when a line is a known resume section (SUMMARY, EXPERIENCE, ...).
+
+    Any other ALL-CAPS line, such as a signed name, is not enough: cover letters
+    were being laid out as resumes.
+    """
+    return any(line.strip() in _KNOWN_SECTIONS for line in text.splitlines())
+
+
 # ── Resume Parser ────────────────────────────────────────────────────────
 
 def parse_resume(text: str) -> dict:
@@ -483,8 +492,10 @@ def convert_to_pdf(
         raise FileNotFoundError(f"Material file not found: {text_path}")
     text = resolved.read_text(encoding="utf-8")
     normalized = normalize_for_structured_parse(text)
-    resume = parse_resume(normalized)
-    html = build_html(resume) if resume.get("sections") else build_cover_letter_html(normalized)
+    if has_resume_section(normalized):
+        html = build_html(parse_resume(normalized))
+    else:
+        html = build_cover_letter_html(normalized)
 
     if html_only:
         out = output_path or resolved.with_suffix(".html")
