@@ -15,7 +15,7 @@ import { BoardHeader } from '@/components/BoardHeader'
 import { Chip } from '@/components/Chip'
 import { DailyBriefDialog } from '@/components/DailyBriefDialog'
 import { DismissDialog, type DismissResult } from '@/components/DismissDialog'
-import { isRecentList, latestList, listDayLabel, listFromLabel } from '@/components/drawer/dailyList'
+import { dailyListRemaining, isRecentList, latestList, listDayLabel, listFromLabel } from '@/components/drawer/dailyList'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { GlobalSearch } from '@/components/GlobalSearch'
@@ -298,6 +298,10 @@ export default function App() {
     : listOnly && newestList
       ? listFromLabel(newestList)
       : null
+  const listRemaining = useMemo(
+    () => (newestList ? dailyListRemaining(allJobs, newestList) : 0),
+    [allJobs, newestList],
+  )
   // Phone: the stage strip names the stage, so the header just says Jobs (board count = every lane).
   const headerTitle = listOnly && listLabel ? listLabel : isPhone ? 'Jobs' : pageTitle
   // True totals (sum of lane counts), not the cards loaded: Backlog sends at most 300 cards.
@@ -377,7 +381,12 @@ export default function App() {
                 reviewCount={reviewCount(board)}
                 dailyList={
                   listLabel
-                    ? { label: listLabel, active: listOnly, onToggle: () => setQueryParam('list', listOnly ? null : 'today') }
+                    ? {
+                        label: listLabel,
+                        remaining: listRemaining,
+                        active: listOnly,
+                        onToggle: () => setQueryParam('list', listOnly ? null : 'today'),
+                      }
                     : null
                 }
               />

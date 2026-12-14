@@ -82,7 +82,7 @@ type Props = {
   /** Unrated Backlog jobs; shows a "Review N" link to /review when above 0. */
   reviewCount?: number
   /** The newest WhatsApp send, when recent: a toggle that narrows the board to its jobs (?list=today). */
-  dailyList?: { label: string; active: boolean; onToggle: () => void } | null
+  dailyList?: { label: string; remaining: number; active: boolean; onToggle: () => void } | null
 }
 
 /** Sticky board header: title + count, view tabs, search, Auto Search, WhatsApp and Add job. */
@@ -150,18 +150,36 @@ export function BoardHeader({
           </Button>
 
           {dailyList ? (
-            <Button
-              type="button"
-              size="sm"
-              variant={dailyList.active ? 'ai' : 'ghost'}
-              className="max-md:size-8 max-md:px-0"
-              onClick={dailyList.onToggle}
-              aria-pressed={dailyList.active}
-              aria-label={`Show only ${dailyList.label} from WhatsApp`}
-              title={dailyList.active ? 'Showing the latest WhatsApp list. Tap to show all jobs.' : 'Show only the latest WhatsApp list'}
-            >
-              <CalendarCheck /> <span className="board-head-label max-md:hidden">{dailyList.label}</span>
-            </Button>
+            (() => {
+              const statusText = dailyList.remaining > 0 ? `${dailyList.remaining} left` : 'done'
+              return (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={dailyList.active ? 'ai' : 'ghost'}
+                  className="touch-target max-md:h-9 max-md:gap-1 max-md:px-2 max-md:has-[>svg]:px-2"
+                  onClick={dailyList.onToggle}
+                  aria-pressed={dailyList.active}
+                  aria-label={`Show only ${dailyList.label} from WhatsApp, ${statusText}`}
+                  title={dailyList.active ? 'Showing the latest WhatsApp list. Tap to show all jobs.' : 'Show only the latest WhatsApp list'}
+                >
+                  <CalendarCheck />
+                  <span className="board-head-label max-md:hidden">{dailyList.label}</span>
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.5 text-micro leading-none font-medium tabular-nums',
+                      dailyList.remaining === 0
+                        ? 'tone-tint border [--tone:var(--success)]'
+                        : dailyList.active
+                          ? 'bg-primary/15 text-accent-foreground'
+                          : 'bg-surface-muted text-foreground',
+                    )}
+                  >
+                    {statusText}
+                  </span>
+                </Button>
+              )
+            })()
           ) : null}
 
           {/* Phones reach Review from the tab bar (it carries the count), so only desktop shows it here. */}

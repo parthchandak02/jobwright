@@ -46,6 +46,19 @@ export function dailyListFor<J extends ListJob>(jobs: J[], jobId: string | null 
   return { sentAt, position: at + 1, total: list.length, prev, next, done }
 }
 
+/** Count of open jobs (backlog or prepare) still remaining on the given WhatsApp list. */
+export function dailyListRemaining(
+  jobs: Pick<JobCard, 'whatsapp_notified_at' | 'funnel_stage'>[],
+  sentAt: string | null | undefined,
+): number {
+  if (!sentAt) return 0
+  let count = 0
+  for (const j of jobs) {
+    if (j.whatsapp_notified_at === sentAt && OPEN_STAGES.has(j.funnel_stage)) count += 1
+  }
+  return count
+}
+
 /** Whether a send is recent enough to step through (the last 7 days). */
 export function isRecentList(sentAt: string, now: Date = new Date()): boolean {
   const t = new Date(sentAt).getTime()
