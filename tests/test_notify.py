@@ -66,7 +66,8 @@ def test_build_notification_includes_deep_link():
     assert "\n*1. Ops Lead*\n\U0001f3e2 Acme  \u00b7  \u2b50 9/10 match\n" in msg
     assert "\n\U0001f4cd Remote\n" in msg
     assert "\n\U0001f4c5 Posted Sep 28\n" in msg
-    assert f"\n\U0001f517 https://jobwright.parthchandak.info/jobs/{job_id_for_url(url)}" in msg
+    expected_job_url = f"https://jobwright.parthchandak.info/jobs/{job_id_for_url(url)}?view=list&list=today"
+    assert f"\U0001f517 {expected_job_url}" in msg.splitlines()
     assert msg.splitlines()[1] == (
         "\U0001f4cb Open today's list: https://jobwright.parthchandak.info/?view=list&list=today"
     )
@@ -215,7 +216,7 @@ def test_build_review_notification_format():
     ]
     msg = notify.build_review_notification(jobs, "https://jobwright.parthchandak.info/")
     assert "*1 new job for your review*" in msg
-    assert f"https://jobwright.parthchandak.info/jobs/{job_id_for_url(url)}" in msg
+    assert f"\U0001f517 https://jobwright.parthchandak.info/jobs/{job_id_for_url(url)}?view=list&list=today" in msg.splitlines()
     assert "after you approve a job" in msg
     assert "https://jobwright.parthchandak.info/?view=list&list=today" in msg
 
@@ -251,7 +252,7 @@ def test_run_notify_gate_caps_records_and_marks_only_shown(
     # The 5 highest-score jobs are the shown ones.
     shown_urls = [f"https://example.com/gate-{i}" for i in range(5)]
     for u in shown_urls:
-        assert f"/jobs/{job_id_for_url(u)}" in result["message"]
+        assert f"/jobs/{job_id_for_url(u)}?view=list&list=today" in result["message"]
     for i in range(5, 12):
         assert f"/jobs/{job_id_for_url(f'https://example.com/gate-{i}')}" not in result["message"]
 

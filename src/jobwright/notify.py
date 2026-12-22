@@ -289,7 +289,7 @@ def _job_lines(n: int, job: dict, base_url: str) -> list[str]:
         company,
         f"\U0001f4cd {job.get('location') or 'Location not listed'}",
         _posted_line(job),
-        f"\U0001f517 {base_url}/jobs/{job_id_for_url(job.get('url') or '')}",
+        f"\U0001f517 {base_url}/jobs/{job_id_for_url(job.get('url') or '')}?view=list&list=today",
     ]
     if job.get("warm_contact"):
         lines.append(ask_line(job["warm_contact"]))
