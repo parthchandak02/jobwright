@@ -88,8 +88,9 @@ describe('listPending', () => {
 })
 
 describe('JobDrawer questions from Claude', () => {
-  it('shows matching questions, saves an answer, hides it and reloads the drawer', async () => {
-    render(createElement(MemoryRouter, null, createElement(JobDrawer, { jobKey: 'abc123def456', onClose: () => {}, onChanged: () => {} })))
+  it('shows matching questions, saves an answer, hides it and reloads the drawer and board', async () => {
+    const onChanged = vi.fn()
+    render(createElement(MemoryRouter, null, createElement(JobDrawer, { jobKey: 'abc123def456', onClose: () => {}, onChanged })))
     await flush()
 
     expect(screen.getByText('Your Claude needs 2 answers')).toBeTruthy()
@@ -113,5 +114,6 @@ describe('JobDrawer questions from Claude', () => {
     expect(screen.queryByText('Are you authorized to work in the US?')).toBeNull()
     expect(screen.getByText('Your Claude needs an answer')).toBeTruthy()
     expect(jobLoads()).toBeGreaterThan(before)
+    expect(onChanged).toHaveBeenCalledTimes(1)
   })
 })

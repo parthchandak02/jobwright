@@ -194,7 +194,8 @@ def provide(pending_id: str, value: str, *, by: str = "cli", conn=None) -> dict:
     row = dict(row)
     if row["status"] != "open":
         raise ProvideError(f"Request {pending_id} is already {row['status']}")
-    if row["expires_at"] and row["expires_at"] < _iso(_now()):
+    now_iso = _iso(_now())
+    if row["expires_at"] and row["expires_at"] < now_iso:
         conn.execute("UPDATE pending_inputs SET status = 'expired' WHERE id = ?", (pending_id,))
         conn.commit()
         raise ProvideError(f"Request {pending_id} expired")
@@ -219,14 +220,23 @@ def provide(pending_id: str, value: str, *, by: str = "cli", conn=None) -> dict:
     conn.execute(
         "UPDATE pending_inputs SET status = 'resolved', resolved_at = ?, resolved_by = ?, resolved_value = ?, "
         "value_hash = ? WHERE id = ? AND status = 'open'",
-        (_iso(_now()), by, stored, _hash(value), pending_id),
+        (now_iso, by, stored, _hash(value), pending_id),
     )
     if kind == "answer" and row.get("job_url"):
-        # Eligible again on the next auto run.
-        conn.execute(
-            "UPDATE jobs SET apply_status = NULL, apply_error = NULL WHERE url = ? AND apply_status = 'needs_answer'",
-            (row["job_url"],),
-        )
+        still_open = conn.execute(
+            "SELECT 1 FROM pending_inputs WHERE job_url = ? AND status = 'open' "
+            "AND (expires_at IS NULL OR expires_at >= ?) LIMIT 1",
+            (row["job_url"], now_iso),
+        ).fetchone()
+        if not still_open:
+            # Clear 'needs you' / legacy 'needs_answer' once no open prompts remain for this job.
+            conn.execute(
+                "UPDATE jobs SET "
+                "apply_status = CASE WHEN apply_status = 'needs_answer' THEN NULL ELSE apply_status END, "
+                "apply_error = NULL "
+                "WHERE url = ? AND (apply_status = 'needs_answer' OR COALESCE(apply_error, '') LIKE 'needs you%')",
+                (row["job_url"],),
+            )
     conn.commit()
     return get_pending(pending_id, conn) or row
 
