@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { BoardResponse, JobCard, STAGE_LABELS } from '@/lib/api'
 import { useBoard } from '@/lib/useBoard'
 import { laneCounts, totalCount } from '@/lib/boardCounts'
+import { pickPhoneLane } from '@/lib/phoneLane'
 import { DOCK_QUERY, setSelectedJob } from '@/lib/jobPanel'
 import { useMediaQuery } from '@/lib/useMediaQuery'
 import { reviewCount } from '@/lib/reviewQueue'
@@ -233,15 +234,13 @@ export default function App() {
   )
 
   // Phone: the board shows one lane at a time. A stage filter (?stage=) picks it; with "All" it
-  // falls back to the last lane chosen, then the first lane with jobs.
+  // falls back to the last lane chosen, then the first lane with jobs. Today's list skips a saved
+  // lane that has none of that send's jobs.
   const phoneBoard = isPhone && view === 'board' && !worthOnly
   const phoneLane = useMemo(() => {
     if (!board) return 'backlog'
-    if (filterStage !== 'all') return filterStage
-    const saved = localStorage.getItem(PHONE_LANE_KEY)
-    if (saved && board.stages.includes(saved)) return saved
-    return board.stages.find((s) => (filteredColumns[s] || []).length > 0) || board.stages[0]
-  }, [board, filterStage, filteredColumns])
+    return pickPhoneLane(board.stages, filterStage, localStorage.getItem(PHONE_LANE_KEY), filteredColumns, !!listOnly)
+  }, [board, filterStage, filteredColumns, listOnly])
 
   // Strip counts match the desktop sidebar (stage totals); while searching they count matches.
   const stageCounts = useMemo(

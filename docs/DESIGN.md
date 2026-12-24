@@ -51,6 +51,7 @@ apply), or fix a setting. Every screen should make its one job obvious.
 
 ## Lessons (newest first)
 
+- 2026-12-21: On a phone, Today's list opens a lane that still has jobs from that send. A saved lane with none of those jobs (often an empty Backlog after she moved them to Prepare) is skipped, so she is not staring at a blank board. If the saved lane still has list jobs, it stays.
 - 2026-12-01: Apply with Claude inside the job drawer offers a secondary "Open posting" link next to "Open Claude" (reusing `listingHref` so `application_url` beats `url`, hidden when absent) so someone using Claude in Chrome can open both tabs from the same section without scrolling back to the top action bar.
 - 2026-12-01: Quick review shows a quiet line, "Daily list: 2 of 5", under the queue count only when the job on screen is on the newest WhatsApp list from the last 7 days. Other backlog jobs leave the line out. The "1 of 40" count stays the whole review queue.
 - 2026-12-01: The Today's list filter button in the board header keeps a short progress badge (`3 left` / `done`) visible on both phone and desktop even when the `Today's list` label hides on narrow screens, so Richa can see daily progress at a glance without opening a drawer.
