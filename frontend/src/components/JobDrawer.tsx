@@ -356,7 +356,15 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
             )
           ) : null}
           {job.job_id ? <ApplyPlanCallout jobId={job.job_id} /> : null}
-          {job.job_id ? <JobQuestions jobId={job.job_id} onAnswered={reload} /> : null}
+          {job.job_id ? (
+            <JobQuestions
+              jobId={job.job_id}
+              onAnswered={() => {
+                onChanged()
+                reload()
+              }}
+            />
+          ) : null}
           {beforeApplying && isLinkedInHref(href) ? (
             <EmployerLinkCallout
               job={job}

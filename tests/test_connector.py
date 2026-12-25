@@ -1277,6 +1277,37 @@ def test_handoff_tells_the_person_on_whatsapp_and_flags_the_card(world, monkeypa
     assert card["needs_you"].startswith("Tick I Accept")
 
 
+def test_answering_asked_questions_clears_needs_you_on_board(world):
+    jid, tok = _ready_to_apply(world)
+    t = tok["access_token"]
+    claim = ok(world, t, "start_application", {"job_id": jid})["claim"]["claim_id"]
+    asked = ok(world, t, "ask_person", {"job_id": jid, "questions": [
+        {"text": "What is your preferred notice period?"},
+        {"text": "Are you located in or relocating to California, Alaska or Hawaii?", "choices": ["Yes", "No"]},
+    ]})
+    assert [q["status"] for q in asked["questions"]] == ["asked", "asked"]
+    q_ids = [q["id"] for q in asked["questions"]]
+    ok(world, t, "record_submission", {
+        "job_id": jid, "claim_id": claim, "outcome": "needs_human",
+        "notes": "Preferred notice period; California, Alaska or Hawaii relocation",
+    })
+
+    def card_needs_you() -> str | None:
+        board = world.get("/api/board", headers=access(ALEX)).json()
+        card = next(j for col in board["columns"].values() for j in col if j["job_id"] == jid)
+        return card["needs_you"]
+
+    assert card_needs_you() is not None
+    res1 = world.post(f"/api/apply/pending/{q_ids[0]}/provide", headers=access(ALEX), json={"value": "2 weeks"})
+    assert res1.status_code == 200
+    assert card_needs_you() is not None
+
+    res2 = world.post(f"/api/apply/pending/{q_ids[1]}/provide", headers=access(ALEX), json={"value": "No"})
+    assert res2.status_code == 200
+    assert card_needs_you() is None
+
+
+
 def test_refresh_retry_after_a_lost_reply(world):
     cid = register(world)
     first = exchange(world, cid, get_code(world, cid)).json()
