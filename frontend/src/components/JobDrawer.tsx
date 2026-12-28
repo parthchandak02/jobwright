@@ -58,7 +58,9 @@ type Props = {
 const WIDE_QUERY = '(min-width: 1440px)'
 
 /**
- * One job: decision summary, actions, stage, details, description, materials, people, notes.
+ * One job: decision summary, actions, stage, details, then description and materials.
+ * On a phone or tablet sheet, materials come before the description so she can download
+ * and apply without scrolling past the posting. Wide two-column layout is unchanged.
  * Desktop (DOCK_QUERY) renders it in a panel docked beside the board (`JobSidePanel`);
  * tablets and phones keep the sheet / full-screen drawer with the phone action bar.
  */
@@ -470,8 +472,17 @@ export function JobDrawer({ jobKey, onClose, onChanged, onOpenJob, preview, boar
             {warmIntro}
             {contactDetails}
             {savedAnswers}
-            {descriptionSection()}
-            {materialsSections()}
+            {docked ? (
+              <>
+                {descriptionSection()}
+                {materialsSections()}
+              </>
+            ) : (
+              <>
+                {materialsSections()}
+                {descriptionSection()}
+              </>
+            )}
             {people}
             {extras}
           </div>
