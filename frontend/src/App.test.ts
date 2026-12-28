@@ -195,6 +195,32 @@ describe('WhatsApp job link navigation', () => {
     expect(screen.queryByText('Other Role')).toBeNull()
   })
 
+  it("returns to today's list when closing a WhatsApp check-in link", () => {
+    renderApp('/jobs/today-1?checkin=1&list=today')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to board' }))
+
+    expect(screen.getByTestId('location').textContent).toBe('/?checkin=1&list=today')
+    expect(screen.getByText('Today Lead')).toBeTruthy()
+    expect(screen.queryByText('Other Role')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: /Show only Today's list from WhatsApp/i }).getAttribute('aria-pressed'),
+    ).toBe('true')
+  })
+
+  it("returns to today's list when closing a WhatsApp follow-up link", () => {
+    renderApp('/jobs/today-1?list=today')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to board' }))
+
+    expect(screen.getByTestId('location').textContent).toBe('/?list=today')
+    expect(screen.getByText('Today Lead')).toBeTruthy()
+    expect(screen.queryByText('Other Role')).toBeNull()
+    expect(
+      screen.getByRole('button', { name: /Show only Today's list from WhatsApp/i }).getAttribute('aria-pressed'),
+    ).toBe('true')
+  })
+
   it('returns to the full board when closing a job link with no query', () => {
     renderApp('/jobs/today-1')
 
