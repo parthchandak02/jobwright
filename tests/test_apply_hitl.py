@@ -123,6 +123,87 @@ def test_provide_answer_saves_bank_and_clears_needs_answer(env):
     assert any(r["id"] == pending_id and r["resolved_value"] == "No" for r in recent)
 
 
+def test_provide_answer_clears_connector_needs_you_after_last_open_question(env):
+    conn = get_connection()
+    now = datetime.now(timezone.utc).isoformat()
+
+    # Two open questions: 'needs you' clears only after the last open one is answered.
+    job = _job(url="https://jobs.example.com/j/needs-you-multi")
+    conn.execute(
+        "INSERT INTO jobs (url, title, company, site, fit_score, job_id, funnel_stage, apply_status, "
+        "apply_error, discovered_at) VALUES (?, 'Analyst', 'Example Co', 'greenhouse', 9, ?, 'prepare', "
+        "NULL, 'needs you: Desired pay; Willing to relocate?', ?)",
+        (job["url"], job["job_id"], now),
+    )
+    # In-progress claim with stale needs-you clears apply_error without wiping apply_status.
+    in_progress = _job(url="https://jobs.example.com/j/needs-you-active")
+    conn.execute(
+        "INSERT INTO jobs (url, title, company, site, fit_score, job_id, funnel_stage, apply_status, "
+        "apply_error, discovered_at) VALUES (?, 'Analyst', 'Example Co', 'greenhouse', 9, ?, 'prepare', "
+        "'in_progress', 'needs you: Desired pay', ?)",
+        (in_progress["url"], in_progress["job_id"], now),
+    )
+    # Failed job keeps its failure error even if an answer is provided for it.
+    failed = _job(url="https://jobs.example.com/j/failed-error")
+    conn.execute(
+        "INSERT INTO jobs (url, title, company, site, fit_score, job_id, funnel_stage, apply_status, "
+        "apply_error, discovered_at) VALUES (?, 'Analyst', 'Example Co', 'greenhouse', 9, ?, 'prepare', "
+        "'failed', 'failed: form crashed', ?)",
+        (failed["url"], failed["job_id"], now),
+    )
+    # An already-expired sibling question does not block clearing 'needs you'.
+    with_expired = _job(url="https://jobs.example.com/j/needs-you-expired")
+    conn.execute(
+        "INSERT INTO jobs (url, title, company, site, fit_score, job_id, funnel_stage, apply_status, "
+        "apply_error, discovered_at) VALUES (?, 'Analyst', 'Example Co', 'greenhouse', 9, ?, 'prepare', "
+        "NULL, 'needs you: Notice period?', ?)",
+        (with_expired["url"], with_expired["job_id"], now),
+    )
+    conn.commit()
+
+    asked = hitl.ask_questions(
+        [{"text": "Desired pay?"}, {"text": "Willing to relocate?"}],
+        job=job,
+    )
+    hitl.provide(asked[0]["id"], "150000", by="whatsapp")
+    row = conn.execute("SELECT apply_status, apply_error FROM jobs WHERE url = ?", (job["url"],)).fetchone()
+    assert row["apply_status"] is None
+    assert row["apply_error"] == "needs you: Desired pay; Willing to relocate?"
+
+    hitl.provide(asked[1]["id"], "Yes", by="whatsapp")
+    row = conn.execute("SELECT apply_status, apply_error FROM jobs WHERE url = ?", (job["url"],)).fetchone()
+    assert row["apply_status"] is None
+    assert row["apply_error"] is None
+
+    active_q = hitl.ask_questions([{"text": "Start date?"}], job=in_progress)
+    hitl.provide(active_q[0]["id"], "2 weeks", by="dashboard")
+    active_row = conn.execute(
+        "SELECT apply_status, apply_error FROM jobs WHERE url = ?", (in_progress["url"],)
+    ).fetchone()
+    assert active_row["apply_status"] == "in_progress"
+    assert active_row["apply_error"] is None
+
+    failed_q = hitl.ask_questions([{"text": "Work setup preference?"}], job=failed)
+    hitl.provide(failed_q[0]["id"], "Remote", by="dashboard")
+    failed_row = conn.execute(
+        "SELECT apply_status, apply_error FROM jobs WHERE url = ?", (failed["url"],)
+    ).fetchone()
+    assert failed_row["apply_status"] == "failed"
+    assert failed_row["apply_error"] == "failed: form crashed"
+
+    exp_qs = hitl.ask_questions([{"text": "Notice period?"}, {"text": "Referral name?"}], job=with_expired)
+    past = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(timespec="seconds")
+    conn.execute("UPDATE pending_inputs SET expires_at = ? WHERE id = ?", (past, exp_qs[1]["id"]))
+    conn.commit()
+    hitl.provide(exp_qs[0]["id"], "2 weeks", by="whatsapp")
+    exp_row = conn.execute(
+        "SELECT apply_status, apply_error FROM jobs WHERE url = ?", (with_expired["url"],)
+    ).fetchone()
+    assert exp_row["apply_status"] is None
+    assert exp_row["apply_error"] is None
+
+
+
 def test_provide_refusals(env):
     row = hitl.create_pending("email_code", "Paste the code", job=_job())
     with pytest.raises(hitl.ProvideError, match="No request"):
