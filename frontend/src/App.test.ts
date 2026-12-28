@@ -143,6 +143,7 @@ function renderApp(initialEntry: string) {
         Routes,
         null,
         createElement(Route, { path: '/', element: createElement(App) }),
+        createElement(Route, { path: '/review', element: createElement(App) }),
         createElement(Route, { path: '/jobs/:jobId', element: createElement(App) }),
       ),
       createElement(LocationProbe),
@@ -206,5 +207,15 @@ describe('WhatsApp job link navigation', () => {
     expect(
       screen.getByRole('button', { name: /Show only Today's list from WhatsApp/i }).getAttribute('aria-pressed'),
     ).toBe('false')
+  })
+
+  it('returns to Quick review when closing a job opened with from=review', () => {
+    renderApp('/jobs/today-2?from=review')
+
+    expect(screen.getByText('open:today-2')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to board' }))
+
+    expect(screen.queryByTestId('job-drawer')).toBeNull()
+    expect(screen.getByTestId('location').textContent).toBe('/review')
   })
 })

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { createElement } from 'react'
-import { cleanup, render, screen } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/me', () => ({
@@ -29,6 +29,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
     getCriteria: vi.fn(async () => {
       throw new Error('offline')
     }),
+    rateJob: vi.fn(async () => ({})),
+    moveJob: vi.fn(async (j: unknown) => ({ from_stage: 'backlog', job: j })),
   }
 })
 
@@ -52,8 +54,25 @@ function boardOf(columns: Record<string, JobCard[]>): BoardResponse {
   return { stages, columns, total }
 }
 
+function LocationProbe() {
+  const loc = useLocation()
+  return createElement('div', { 'data-testid': 'location' }, `${loc.pathname}${loc.search}`)
+}
+
 function renderReview(board: BoardResponse) {
-  return render(createElement(MemoryRouter, null, createElement(ReviewPage, { board, profile, onChanged: () => undefined })))
+  return render(
+    createElement(
+      MemoryRouter,
+      { initialEntries: ['/review'] },
+      createElement(
+        Routes,
+        null,
+        createElement(Route, { path: '/review', element: createElement(ReviewPage, { board, profile, onChanged: () => undefined }) }),
+        createElement(Route, { path: '/jobs/:jobId', element: createElement(LocationProbe) }),
+        createElement(Route, { path: '/', element: createElement(LocationProbe) }),
+      ),
+    ),
+  )
 }
 
 beforeEach(() => {
@@ -108,5 +127,81 @@ describe('Quick review daily list progress', () => {
     renderReview(board)
     expect(await screen.findByRole('heading', { name: 'Analyst' })).toBeTruthy()
     expect(screen.queryByText(/Daily list:/)).toBeNull()
+  })
+})
+
+describe('Quick review caught-up Prepare jobs', () => {
+  it('offers Interested jobs to open with from=review when caught up', async () => {
+    const board = boardOf({
+      backlog: [
+        job({ job_id: 'j1', title: 'Product Lead', company: 'Northwind', fit_score: 9 }),
+        job({ job_id: 'j2', title: 'Ops Manager', company: 'Acme', fit_score: 8 }),
+        job({ job_id: 'j3', title: 'Program Analyst', company: 'Globex', fit_score: 7 }),
+      ],
+    })
+    renderReview(board)
+
+    expect(await screen.findByRole('heading', { name: 'Product Lead' })).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Interested' }))
+    })
+    expect(await screen.findByRole('heading', { name: 'Ops Manager' })).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Not for me' }))
+    })
+    expect(await screen.findByRole('heading', { name: 'Program Analyst' })).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Interested' }))
+    })
+
+    expect(await screen.findByRole('heading', { name: 'You’re all caught up' })).toBeTruthy()
+    expect(screen.getByText('Moved to Prepare')).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Product Lead/i }).getAttribute('href')).toBe('/jobs/j1?from=review')
+    expect(screen.getByRole('link', { name: /Program Analyst/i }).getAttribute('href')).toBe('/jobs/j3?from=review')
+    expect(screen.queryByRole('link', { name: /Ops Manager/i })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open to apply' }))
+    expect(screen.getByTestId('location').textContent).toBe('/jobs/j1?from=review')
+  })
+
+  it('tracks jobs already moved to Applied and targets the next Prepare job', async () => {
+    const j1 = job({ job_id: 'j1', title: 'Product Lead', company: 'Northwind', fit_score: 9, funnel_stage: 'applied' })
+    const j2 = job({ job_id: 'j2', title: 'Program Analyst', company: 'Globex', fit_score: 8, funnel_stage: 'prepare' })
+    sessionStorage.setItem(
+      'jobwright-review:user1',
+      JSON.stringify({
+        ids: ['j1', 'j2'],
+        answers: { j1: 'interested', j2: 'interested' },
+        history: [
+          { id: 'j1', answer: 'interested', job: { job_id: 'j1', url: j1.url, title: j1.title, company: j1.company, fit_score: 9 } },
+          { id: 'j2', answer: 'interested', job: { job_id: 'j2', url: j2.url, title: j2.title, company: j2.company, fit_score: 8 } },
+        ],
+        seen: {},
+      }),
+    )
+    const board = boardOf({ backlog: [], prepare: [j2], applied: [j1] })
+    renderReview(board)
+
+    expect(await screen.findByRole('heading', { name: 'You’re all caught up' })).toBeTruthy()
+    expect(screen.getByText('Applied')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open to apply' }))
+    expect(screen.getByTestId('location').textContent).toBe('/jobs/j2?from=review')
+  })
+
+  it('does not show Prepare actions when no jobs were marked Interested', async () => {
+    const board = boardOf({
+      backlog: [job({ job_id: 'j1', title: 'Ops Manager', fit_score: 8 })],
+    })
+    renderReview(board)
+
+    expect(await screen.findByRole('heading', { name: 'Ops Manager' })).toBeTruthy()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+    })
+
+    expect(await screen.findByRole('heading', { name: 'You’re all caught up' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Open to apply' })).toBeNull()
+    expect(screen.queryByText('Moved to Prepare')).toBeNull()
   })
 })

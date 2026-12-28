@@ -51,6 +51,7 @@ apply), or fix a setting. Every screen should make its one job obvious.
 
 ## Lessons (newest first)
 
+- 2026-12-28: Quick review's caught-up screen lists the jobs marked Interested in that session ("Moved to Prepare") and makes "Open to apply" the one primary action when any are still in Prepare, opening `/jobs/{id}?from=review` so Back returns to `/review` with applied or closed jobs updated inline.
 - 2026-12-21: On a phone, Today's list opens a lane that still has jobs from that send. A saved lane with none of those jobs (often an empty Backlog after she moved them to Prepare) is skipped, so she is not staring at a blank board. If the saved lane still has list jobs, it stays.
 - 2026-12-01: Apply with Claude inside the job drawer offers a secondary "Open posting" link next to "Open Claude" (reusing `listingHref` so `application_url` beats `url`, hidden when absent) so someone using Claude in Chrome can open both tabs from the same section without scrolling back to the top action bar.
 - 2026-12-01: Quick review shows a quiet line, "Daily list: 2 of 5", under the queue count only when the job on screen is on the newest WhatsApp list from the last 7 days. Other backlog jobs leave the line out. The "1 of 40" count stays the whole review queue.

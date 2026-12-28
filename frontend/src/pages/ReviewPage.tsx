@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { CheckCircle2, CloudOff, Loader2, RotateCcw, SkipForward, ThumbsDown, ThumbsUp } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { CheckCircle2, ChevronRight, CloudOff, Loader2, RotateCcw, SkipForward, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { Link, useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { EmptyState } from '@/components/EmptyState'
 import { listingHref } from '@/components/JobSummary'
 import { PageColumn, PageHeader } from '@/components/PageHeader'
 import { ReasonChips } from '@/components/ReasonChips'
 import { ReviewCard } from '@/components/review/ReviewCard'
+import { ScoreBadge } from '@/components/ScoreBadge'
+import { StageBadge } from '@/components/StageBadge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { clearReview, getJob, moveJob, rateJob, type BoardResponse, type JobCard, type Profile } from '@/lib/api'
@@ -21,8 +23,10 @@ import {
   mergeQueue,
   reviewPosition,
   sessionCounts,
+  sessionInterestedJobs,
   upcoming,
   type ReviewAnswer,
+  type ReviewSummaryJob,
 } from '@/lib/reviewQueue'
 import { useDebouncedCallback } from '@/lib/useDebouncedCallback'
 import { cn, errorMessage } from '@/lib/utils'
@@ -32,7 +36,7 @@ const UP_SCORE = 8
 const DOWN_SCORE = 2
 const TOAST_ID = 'quick-review'
 
-type Slim = Pick<JobCard, 'job_id' | 'url' | 'title' | 'company' | 'fit_score'>
+type Slim = ReviewSummaryJob
 type Step = { id: string; answer: ReviewAnswer; job: Slim }
 
 type Session = {
@@ -193,6 +197,11 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
   const pos = reviewPosition(ids, known, answers, 'all')
   const job = pos.current ? jobs[pos.current] : undefined
   const counts = sessionCounts(answers)
+  const interestedJobs = useMemo(
+    () => sessionInterestedJobs(history, answers, board),
+    [history, answers, board],
+  )
+  const nextToApply = interestedJobs.find((item) => item.ready) ?? null
   const listLabel = useMemo(
     () => (job ? dailyListProgressLabel(listedJobs(board), job.job_id) : null),
     [board, job],
@@ -378,9 +387,11 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
     )
   } else if (!job) {
     const did = counts.interested + counts.not_for_me + counts.skip
+    const hasInterested = interestedJobs.length > 0
     body = (
       <EmptyState
         size="page"
+        className={hasInterested ? 'max-w-md py-6 md:py-12' : undefined}
         icon={CheckCircle2}
         title="You’re all caught up"
         description={
@@ -398,7 +409,12 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
         }
         action={
           <>
-            <Button type="button" onClick={() => navigate('/')}>
+            {nextToApply ? (
+              <Button type="button" onClick={() => navigate(`/jobs/${nextToApply.job.job_id}?from=review`)}>
+                Open to apply
+              </Button>
+            ) : null}
+            <Button type="button" variant={nextToApply ? 'secondary' : 'primary'} onClick={() => navigate('/')}>
               Back to the board
             </Button>
             {counts.skip ? (
@@ -409,8 +425,33 @@ export function ReviewPage({ board, profile, failed, onChanged }: Props) {
           </>
         }
       >
+        {hasInterested ? (
+          <div className="mt-2 text-left">
+            <p className="mb-2 text-label text-foreground">Moved to Prepare</p>
+            <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-surface">
+              {interestedJobs.map(({ job: item, stage, ready }) => (
+                <li key={item.job_id}>
+                  <Link
+                    to={`/jobs/${item.job_id}?from=review`}
+                    className={cn(
+                      'flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors duration-(--dur-1) ease-out hover:bg-surface-muted',
+                      !ready && 'opacity-65',
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-label font-medium text-foreground">{item.title || 'Untitled'}</p>
+                      <p className="truncate text-caption text-muted-foreground">{item.company || 'Unknown company'}</p>
+                    </div>
+                    {!ready && stage ? <StageBadge stage={stage} /> : <ScoreBadge score={item.fit_score} label="none" />}
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {paused ? (
-          <p className="text-caption text-muted-foreground">
+          <p className={cn('text-caption text-muted-foreground', hasInterested && 'mt-4')}>
             New job search is paused.{' '}
             <button
               type="button"

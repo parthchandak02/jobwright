@@ -12,6 +12,7 @@ import {
   reviewCount,
   reviewPosition,
   sessionCounts,
+  sessionInterestedJobs,
   swipeAnswer,
   upcoming,
   type ReviewAnswer,
@@ -168,5 +169,30 @@ describe('swipeAnswer', () => {
     expect(swipeAnswer(120, 100)).toBe('interested')
     expect(swipeAnswer(-100, 100)).toBe('not_for_me')
     expect(swipeAnswer(60, 100)).toBeNull()
+  })
+})
+
+describe('sessionInterestedJobs', () => {
+  it('returns interested jobs in review order and tracks live board stage', () => {
+    const a = job({ job_id: 'a', title: 'First Role', funnel_stage: 'applied' })
+    const b = job({ job_id: 'b', title: 'Skipped Role' })
+    const c = job({ job_id: 'c', title: 'Second Role', funnel_stage: 'prepare' })
+    const d = job({ job_id: 'd', title: 'Undone Role' })
+    const history: { id: string; answer: ReviewAnswer; job: JobCard }[] = [
+      { id: 'a', answer: 'interested', job: a },
+      { id: 'b', answer: 'not_for_me', job: b },
+      { id: 'c', answer: 'interested', job: c },
+      { id: 'd', answer: 'interested', job: d },
+    ]
+    const answers: Record<string, ReviewAnswer> = { a: 'interested', b: 'not_for_me', c: 'interested' }
+    const bState: BoardResponse = {
+      stages: ['backlog', 'prepare', 'applied'],
+      columns: { backlog: [], prepare: [c], applied: [a] },
+      total: 2,
+    }
+    expect(sessionInterestedJobs(history, answers, bState)).toEqual([
+      { job: a, stage: 'applied', ready: false },
+      { job: c, stage: 'prepare', ready: true },
+    ])
   })
 })

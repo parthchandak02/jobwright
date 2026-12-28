@@ -143,6 +143,41 @@ export function clearSkips(answers: Record<string, ReviewAnswer | undefined>): R
   return next
 }
 
+export type ReviewSummaryJob = Pick<JobCard, 'job_id' | 'url' | 'title' | 'company' | 'fit_score'>
+
+export type ReviewPrepareItem = {
+  job: ReviewSummaryJob
+  /** Live stage on the board when known (for example, 'applied' after returning from the drawer). */
+  stage: string | null
+  /** True while the job is still waiting to be applied to in Prepare. */
+  ready: boolean
+}
+
+/** Jobs marked Interested in this session, in review order, paired with their current board stage. */
+export function sessionInterestedJobs(
+  history: { id: string; answer: ReviewAnswer; job: ReviewSummaryJob }[],
+  answers: Record<string, ReviewAnswer | undefined>,
+  board: BoardResponse | null,
+): ReviewPrepareItem[] {
+  const byId = new Map<string, JobCard>()
+  if (board) {
+    for (const col of Object.values(board.columns)) {
+      for (const card of col) byId.set(card.job_id, card)
+    }
+  }
+  const seenIds = new Set<string>()
+  const out: ReviewPrepareItem[] = []
+  for (const step of history) {
+    if (step.answer !== 'interested' || answers[step.id] !== 'interested' || seenIds.has(step.id)) continue
+    seenIds.add(step.id)
+    const live = byId.get(step.id)
+    const stage = live?.funnel_stage ?? null
+    const ready = stage == null || stage === 'prepare' || stage === 'backlog'
+    out.push({ job: live ?? step.job, stage, ready })
+  }
+  return out
+}
+
 export type ReviewKey = ReviewAnswer | 'undo' | 'posting' | 'open' | { reason: number }
 
 /** Keyboard map. Returns null for keys the page should ignore (typing, other shortcuts). */
