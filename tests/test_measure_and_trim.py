@@ -102,7 +102,7 @@ def test_due_checkins_newest_first_and_capped(profile):
     assert [j["company"] for j in due] == ["Co0", "Co2", "Co3"]
     block = followups.format_checkins(due, "https://jw.example.com/")
     assert block.splitlines()[0] == "\U0001f4ec *Any news?*"
-    assert f"Heard back from Co0? Tap: https://jw.example.com/jobs/{job_id_for_url('https://example.com/a0')}?checkin=1" \
+    assert f"Heard back from Co0? Tap: https://jw.example.com/jobs/{job_id_for_url('https://example.com/a0')}?checkin=1&list=today" \
         in block
 
 

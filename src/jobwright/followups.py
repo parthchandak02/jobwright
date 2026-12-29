@@ -124,7 +124,7 @@ def format_followups(items: list[dict], base_url: str) -> str:
         lines.append("")
         lines.append(bold(job["title"]))
         lines.append(f"\U0001f3e2 {job['company']}  \u00b7  applied {days} day{'s' if days != 1 else ''} ago")
-        lines.append(f"\U0001f517 {base_url}/jobs/{job['job_id']}")
+        lines.append(f"\U0001f517 {base_url}/jobs/{job['job_id']}?list=today")
     return "\n".join(lines)
 
 
@@ -138,7 +138,8 @@ def format_followups(items: list[dict], base_url: str) -> str:
 # CHECKIN_LAST_DAY is asked once (old ones from before check-ins existed),
 # never again after that. From CHECKIN_GHOST_DAYS the job page also offers
 # "No response" (closes as ghosted). The WhatsApp line links to
-# /jobs/<id>?checkin=1, where the answer is recorded (record_checkin).
+# /jobs/<id>?checkin=1&list=today, where the answer is recorded (record_checkin).
+# list=today keeps Back on today's list after the job is closed.
 
 CHECKIN_FIRST_DAYS = 7
 CHECKIN_EVERY_DAYS = 7
@@ -204,7 +205,9 @@ def format_checkins(items: list[dict], base_url: str) -> str:
     base_url = base_url.rstrip("/")
     lines = ["\U0001f4ec " + bold("Any news?")]
     for job in items:
-        lines.append(f"Heard back from {job['company']}? Tap: {base_url}/jobs/{job['job_id']}?checkin=1")
+        lines.append(
+            f"Heard back from {job['company']}? Tap: {base_url}/jobs/{job['job_id']}?checkin=1&list=today"
+        )
     return "\n".join(lines)
 
 

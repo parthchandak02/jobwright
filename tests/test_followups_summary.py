@@ -115,7 +115,7 @@ def test_notify_appends_at_most_three_followups(profile, monkeypatch):
     assert msg.index("Fresh Role") < msg.index("Time to follow up")
     assert "*Applied 4*\n\U0001f3e2 Acme  \u00b7  applied 15 days ago" in msg
     assert "Applied 0" not in msg and "Applied 1" not in msg
-    assert f"/jobs/{job_id_for_url('https://x.com/a4')}" in msg
+    assert f"/jobs/{job_id_for_url('https://x.com/a4')}?list=today" in msg
 
 
 def test_summary_counts_and_message(profile, monkeypatch):
